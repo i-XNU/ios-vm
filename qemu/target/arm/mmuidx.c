@@ -43,6 +43,14 @@ const uint32_t arm_mmuidx_table[ARM_MMU_IDX_M + 8] = {
     [ARMMMUIdx_E30_0]           = EL(0) | REL(3),
     [ARMMMUIdx_E30_3_PAN]       = EL(3) | REL(3) | PAN,
 
+    [ARMMMUIdx_GE10_1] = EL(1) | REL(1) | R2,
+    [ARMMMUIdx_GE10_1_PAN] = EL(1) | REL(1) | R2 | PAN,
+    [ARMMMUIdx_GE20_2] = EL(2) | REL(2) | R2,
+    [ARMMMUIdx_GE20_2_PAN] = EL(2) | REL(2) | R2 | PAN,
+    [ARMMMUIdx_GE2] = EL(2) | REL(2),
+    [ARMMMUIdx_GE3] = EL(3) | REL(3),
+    [ARMMMUIdx_GE30_3_PAN] = EL(3) | REL(3) | PAN,
+
     [ARMMMUIdx_Stage2_S]        = REL(2) | S2,
     [ARMMMUIdx_Stage2]          = REL(2) | S2,
 
@@ -55,6 +63,9 @@ const uint32_t arm_mmuidx_table[ARM_MMU_IDX_M + 8] = {
     /*
      * M-profile.
      */
+    [ARMMMUIdx_Stage1_GE1] = REL(1) | R2 | S1,
+    [ARMMMUIdx_Stage1_GE1_PAN] = REL(1) | R2 | PAN | S1,
+
     [ARMMMUIdx_MUser]           = EL(0) | REL(1),
     [ARMMMUIdx_MPriv]           = EL(1) | REL(1),
     [ARMMMUIdx_MUserNegPri]     = EL(0) | REL(1),

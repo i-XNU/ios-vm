@@ -18,6 +18,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
 #include "exec/target_page.h"
 #include "system/hw_accel.h"
 #include "system/memory.h"

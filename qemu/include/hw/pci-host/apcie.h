@@ -24,7 +24,7 @@
 #include "hw/arm/apple-silicon/dt.h"
 #include "hw/pci/pcie_host.h"
 #include "hw/pci/pcie_port.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 #include "qom/object.h"
 
 #define TYPE_APPLE_PCIE_ROOT_BUS "apple-pcie-root-BUS"

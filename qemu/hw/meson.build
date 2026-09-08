@@ -71,3 +71,5 @@ subdir('vmapple')
 subdir('watchdog')
 subdir('xen')
 subdir('fsi')
+
+subdir('spmi')

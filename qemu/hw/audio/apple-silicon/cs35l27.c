@@ -18,6 +18,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
 #include "hw/audio/apple-silicon/cs35l27.h"
 #include "hw/i2c/i2c.h"
 #include "migration/vmstate.h"

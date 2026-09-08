@@ -589,10 +589,25 @@ static inline bool arm_cpu_bswap_data(CPUARMState *env)
 }
 #endif
 
+static inline bool arm_is_guarded(CPUARMState *env)
+{
+    return arm_feature(env, ARM_FEATURE_GXF) && (arm_current_el(env) > 0) &&
+           (env->gxf.gxf_status_el[arm_current_el(env)] & 1);
+}
+
+static inline bool arm_is_sprr_enabled(CPUARMState *env)
+{
+    return env->sprr.sprr_config_el[arm_current_el(env)] & 1;
+}
+
 static inline void aarch64_save_sp(CPUARMState *env, int el)
 {
     if (env->pstate & PSTATE_SP) {
-        env->sp_el[el] = env->xregs[31];
+        if (arm_is_guarded(env)) {
+            env->gxf.sp_gl[el] = env->xregs[31];
+        } else {
+            env->sp_el[el] = env->xregs[31];
+        }
     } else {
         env->sp_el[0] = env->xregs[31];
     }
@@ -601,7 +616,11 @@ static inline void aarch64_save_sp(CPUARMState *env, int el)
 static inline void aarch64_restore_sp(CPUARMState *env, int el)
 {
     if (env->pstate & PSTATE_SP) {
-        env->xregs[31] = env->sp_el[el];
+        if (arm_is_guarded(env)) {
+            env->xregs[31] = env->gxf.sp_gl[el];
+        } else {
+            env->xregs[31] = env->sp_el[el];
+        }
     } else {
         env->xregs[31] = env->sp_el[0];
     }
@@ -752,6 +771,7 @@ typedef enum ARMFaultType {
     ARMFault_ICacheMaint,
     ARMFault_QEMU_NSCExec, /* v8M: NS executing in S&NSC memory */
     ARMFault_QEMU_SFault, /* v8M: SecureFault INVTRAN, INVEP or AUVIOL */
+    ARMFault_GXF_Abort,
     ARMFault_GPCFOnWalk,
     ARMFault_GPCFOnOutput,
 } ARMFaultType;
@@ -982,6 +1002,10 @@ static inline uint32_t arm_fi_to_lfsc(ARMMMUFaultInfo *fi)
         break;
     case ARMFault_GPCFOnOutput:
         fsc = 0b101000;
+        break;
+    case ARMFault_GXF_Abort:
+        /* TODO: GXF set this properly */
+        fsc = (fi->level & 3) | (0x3 << 2);
         break;
     default:
         /* Other faults can't occur in a context that requires a

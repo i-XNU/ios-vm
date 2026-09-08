@@ -97,3 +97,5 @@ arm_common_system_ss.add(when: 'CONFIG_ARM_GICV5', if_true: files(
 arm_user_ss.add(files(
   'tlb_helper.c',
 ))
+
+arm_ss.add(when: 'TARGET_AARCH64', if_true: files('WKdmCompress.c', 'WKdmDecompress.c'))

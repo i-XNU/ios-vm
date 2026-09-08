@@ -818,6 +818,19 @@ void aarch64_host_initfn(Object *obj)
     }
 }
 
+static void apple_gxf_init(Object *obj)
+{
+    ARMCPU *cpu = ARM_CPU(obj);
+
+    set_feature(&cpu->env, ARM_FEATURE_GXF);
+}
+
+static const TypeInfo apple_gxf_cpu_type = {
+    .name = ARM_CPU_TYPE_NAME("apple-gxf"),
+    .parent = ARM_CPU_TYPE_NAME("max"),
+    .instance_init = apple_gxf_init,
+};
+
 static const ARMCPUInfo aarch64_cpus[] = {
     { .name = "cortex-a57",         .initfn = aarch64_a57_initfn },
     { .name = "cortex-a53",         .initfn = aarch64_a53_initfn },
@@ -829,6 +842,8 @@ static const ARMCPUInfo aarch64_cpus[] = {
 static void aarch64_cpu_register_types(void)
 {
     size_t i;
+
+    type_register_static(&apple_gxf_cpu_type);
 
     for (i = 0; i < ARRAY_SIZE(aarch64_cpus); ++i) {
         arm_cpu_register(&aarch64_cpus[i]);

@@ -22,7 +22,7 @@
 #define HW_SSI_APPLE_SPI_H
 
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 #include "qom/object.h"
 
 #define APPLE_SPI_MMIO_SIZE (0x4000)

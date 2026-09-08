@@ -18,8 +18,9 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
 #include "hw/display/apple_displaypipe_v2.h"
-#include "hw/qdev-properties.h"
+#include "hw/core/qdev-properties.h"
 #include "migration/vmstate.h"
 #include "qemu/log.h"
 #include "ui/console.h"
@@ -230,7 +231,7 @@ static void adp_v2_draw_row(void *opaque, uint8_t *dest, const uint8_t *src,
     }
 }
 
-static void adp_v2_gfx_update(void *opaque)
+static bool adp_v2_gfx_update(void *opaque)
 {
     AppleDisplayPipeV2State *s = opaque;
     DisplaySurface *surface = qemu_console_surface(s->console);
@@ -247,8 +248,9 @@ static void adp_v2_gfx_update(void *opaque)
                                stride, stride, 0, 0, adp_v2_draw_row, s, &first,
                                &last);
     if (first >= 0) {
-        dpy_gfx_update(s->console, 0, first, s->width, last - first + 1);
+        qemu_console_update(s->console, 0, first, s->width, last - first + 1);
     }
+    return true;
 }
 
 static const GraphicHwOps adp_v2_ops = {
@@ -263,7 +265,7 @@ static void adp_v2_realize(DeviceState *dev, Error **errp)
     s->dbe_state.vftg_ctl =
         DBE_VFTG_CTRL_VFTG_ENABLE | DBE_VFTG_CTRL_VFTG_STATUS |
         DBE_VFTG_CTRL_UPDATE_ENABLE_TIMING | DBE_VFTG_CTRL_UPDATE_REQ_TIMING;
-    s->console = graphic_console_init(dev, 0, &adp_v2_ops, s);
+    s->console = qemu_graphic_console_create(dev, 0, &adp_v2_ops, s);
     qemu_console_resize(s->console, s->width, s->height);
 }
 
@@ -333,9 +335,9 @@ SysBusDevice *adp_v2_from_node(AppleDTNode *node, MemoryRegion *dma_mr,
     uint64_t *reg;
     MemoryRegion *mr;
 
-    assert_nonnull(node);
-    assert_nonnull(dma_mr);
-    assert_nonnull(video_args);
+    g_assert_nonnull(node);
+    g_assert_nonnull(dma_mr);
+    g_assert_nonnull(video_args);
 
     dev = qdev_new(TYPE_APPLE_DISPLAY_PIPE_V2);
     sbd = SYS_BUS_DEVICE(dev);
@@ -349,7 +351,7 @@ SysBusDevice *adp_v2_from_node(AppleDTNode *node, MemoryRegion *dma_mr,
 
     s->dma_mr = dma_mr;
 
-    assert_nonnull(
+    g_assert_nonnull(
         object_property_add_const_link(OBJECT(s), "dma_mr", OBJECT(dma_mr)));
     address_space_init(&s->dma_as, dma_mr, "disp0.dma");
 
@@ -360,7 +362,7 @@ SysBusDevice *adp_v2_from_node(AppleDTNode *node, MemoryRegion *dma_mr,
     apple_dt_set_prop_u32(node, "dot-pitch", 326);
 
     prop = apple_dt_get_prop(node, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
     reg = (uint64_t *)prop->data;
     mr = g_new0(MemoryRegion, 5);
     memory_region_init_io(mr, OBJECT(s), &frontend_reg_ops, s, "adp.frontend",
@@ -392,7 +394,7 @@ SysBusDevice *adp_v2_from_node(AppleDTNode *node, MemoryRegion *dma_mr,
     sysbus_init_mmio(sbd, mr + 4);
 
     prop = apple_dt_get_prop(node, "interrupts");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
 
     for (size_t i = 0; i < prop->len / sizeof(uint32_t); i++) {
         sysbus_init_irq(sbd, &s->irqs[i]);

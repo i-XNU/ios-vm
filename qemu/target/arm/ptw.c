@@ -171,6 +171,10 @@ ARMMMUIdx stage_1_mmu_idx(ARMMMUIdx mmu_idx)
         return ARMMMUIdx_Stage1_E1;
     case ARMMMUIdx_E10_1_PAN:
         return ARMMMUIdx_Stage1_E1_PAN;
+    case ARMMMUIdx_GE10_1:
+        return ARMMMUIdx_Stage1_GE1;
+    case ARMMMUIdx_GE10_1_PAN:
+        return ARMMMUIdx_Stage1_GE1_PAN;
     case ARMMMUIdx_E10_0_GCS:
         return ARMMMUIdx_Stage1_E0_GCS;
     case ARMMMUIdx_E10_1_GCS:
@@ -283,7 +287,9 @@ static bool regime_translation_disabled(CPUARMState *env, ARMMMUIdx mmu_idx,
 
     case ARMMMUIdx_E10_0:
     case ARMMMUIdx_E10_0_GCS:
+    case ARMMMUIdx_GE10_1:
     case ARMMMUIdx_E10_1:
+    case ARMMMUIdx_GE10_1_PAN:
     case ARMMMUIdx_E10_1_PAN:
     case ARMMMUIdx_E10_1_GCS:
         /* TGE means that EL0/1 act as if SCTLR_EL1.M is zero */
@@ -295,7 +301,9 @@ static bool regime_translation_disabled(CPUARMState *env, ARMMMUIdx mmu_idx,
 
     case ARMMMUIdx_Stage1_E0:
     case ARMMMUIdx_Stage1_E0_GCS:
+    case ARMMMUIdx_Stage1_GE1:
     case ARMMMUIdx_Stage1_E1:
+    case ARMMMUIdx_Stage1_GE1_PAN:
     case ARMMMUIdx_Stage1_E1_PAN:
     case ARMMMUIdx_Stage1_E1_GCS:
         /* HCR.DC means SCTLR_EL1.M behaves as 0 */
@@ -307,14 +315,19 @@ static bool regime_translation_disabled(CPUARMState *env, ARMMMUIdx mmu_idx,
 
     case ARMMMUIdx_E20_0:
     case ARMMMUIdx_E20_0_GCS:
+    case ARMMMUIdx_GE20_2:
     case ARMMMUIdx_E20_2:
+    case ARMMMUIdx_GE20_2_PAN:
     case ARMMMUIdx_E20_2_PAN:
     case ARMMMUIdx_E20_2_GCS:
+    case ARMMMUIdx_GE2:
     case ARMMMUIdx_E2:
     case ARMMMUIdx_E2_GCS:
+    case ARMMMUIdx_GE3:
     case ARMMMUIdx_E3:
     case ARMMMUIdx_E3_GCS:
     case ARMMMUIdx_E30_0:
+    case ARMMMUIdx_GE30_3_PAN:
     case ARMMMUIdx_E30_3_PAN:
         break;
 
@@ -1131,6 +1144,99 @@ static int simple_ap_to_rw_prot(CPUARMState *env, ARMMMUIdx mmu_idx, int ap)
     return simple_ap_to_rw_prot_is_user(ap, regime_is_user(mmu_idx));
 }
 
+
+/* Translate section/page attributes to page
+ * R/W/X protection flags.
+ *
+ * @env:     CPUARMState
+ * @ap:      The 2-bit simple AP (AP[2:1])
+ * @xn:      XN (execute-never) bits
+ * @pxn:     PXN (privileged-execute-never) bits
+ * @guarded: TRUE if accessing from GXF
+ */
+static inline int
+pte_to_sprr_prot_is_guarded(CPUARMState *env, int ap, int xn, int pxn, bool guarded)
+{
+    int el;
+    int sprr_idx;
+    uint64_t sprr_perm;
+    int attr;
+    int prot;
+
+    if (!arm_is_sprr_enabled(env)) {
+        return PAGE_READ | PAGE_WRITE | PAGE_EXEC;
+    }
+
+    el = arm_current_el(env);
+    assert(el < 2);
+
+    sprr_idx = ((ap << 2) | (xn << 1) | pxn) & 0xf;
+    sprr_perm = env->sprr.sprr_el_br_el1[el][el];
+
+    attr = SPRR_EXTRACT_IDX_ATTR(sprr_perm, sprr_idx);
+    prot = 0;
+
+    if (guarded) {
+        switch (attr >> 2) {
+        case 0:
+            prot = 0;
+            break;
+        case 1:
+            prot = PAGE_READ | PAGE_EXEC;
+            break;
+        case 2:
+            prot = PAGE_READ;
+            break;
+        case 3:
+            prot = PAGE_READ | PAGE_WRITE;
+            break;
+        default:
+            g_assert_not_reached();
+        }
+    } else {
+        switch (attr & 3) {
+        case 0:
+            prot = 0;
+            break;
+        case 1:
+            prot = PAGE_READ | PAGE_EXEC;
+            if ((attr >> 2) == 2) {
+                prot = PAGE_EXEC;
+            }
+            break;
+        case 2:
+            prot = PAGE_READ;
+            break;
+        case 3:
+            prot = PAGE_READ | PAGE_WRITE;
+            if ((attr >> 2) == 1) {
+                /* No R/W in EL if RX in GXF */
+                prot = 0;
+            }
+            break;
+        default:
+            g_assert_not_reached();
+        }
+    }
+
+    return prot;
+}
+
+
+/* Translate section/page attributes to page
+ * R/W/X protection flags.
+ *
+ * @env:     CPUARMState
+ * @ap:      The 2-bit simple AP (AP[2:1])
+ * @xn:      XN (execute-never) bits
+ * @pxn:     PXN (privileged-execute-never) bits
+ */
+static inline int
+pte_to_sprr_prot(CPUARMState *env, int ap, int xn, int pxn)
+{
+    return pte_to_sprr_prot_is_guarded(env, ap, xn, pxn, arm_is_guarded(env));
+}
+
 static bool get_phys_addr_v5(CPUARMState *env, S1Translate *ptw,
                              uint32_t address, MMUAccessType access_type,
                              GetPhysAddrResult *result, ARMMMUFaultInfo *fi)
@@ -1560,9 +1666,12 @@ static int get_S1prot(CPUARMState *env, ARMMMUIdx mmu_idx, bool is_aa64,
              * happens during any stage2 translation.
              */
             switch (mmu_idx) {
+            case ARMMMUIdx_GE2:
             case ARMMMUIdx_E2:
             case ARMMMUIdx_E20_0:
+            case ARMMMUIdx_GE20_2:
             case ARMMMUIdx_E20_2:
+            case ARMMMUIdx_GE20_2_PAN:
             case ARMMMUIdx_E20_2_PAN:
                 return prot_rw;
             default:
@@ -2349,13 +2458,18 @@ static bool get_phys_addr_lpae(CPUARMState *env, S1Translate *ptw,
         case ARMSS_Realm:
             switch (mmu_idx) {
             case ARMMMUIdx_Stage1_E0:
+            case ARMMMUIdx_Stage1_GE1:
             case ARMMMUIdx_Stage1_E1:
+            case ARMMMUIdx_Stage1_GE1_PAN:
             case ARMMMUIdx_Stage1_E1_PAN:
                 /* I_CZPRF: For Realm EL1&0 stage1, NS bit is RES0. */
                 break;
+            case ARMMMUIdx_GE2:
             case ARMMMUIdx_E2:
             case ARMMMUIdx_E20_0:
+            case ARMMMUIdx_GE20_2:
             case ARMMMUIdx_E20_2:
+            case ARMMMUIdx_GE20_2_PAN:
             case ARMMMUIdx_E20_2_PAN:
                 /*
                  * R_LYKFZ, R_WGRZN: For Realm EL2 and EL2&1,
@@ -2418,8 +2532,20 @@ static bool get_phys_addr_lpae(CPUARMState *env, S1Translate *ptw,
 
             user_rw = simple_ap_to_rw_prot_is_user(ap, true);
             prot_rw = simple_ap_to_rw_prot_is_user(ap, false);
-            prot = get_S1prot(env, mmu_idx, aarch64, user_rw, prot_rw,
-                              xn, pxn, ptw->in_space, out_space);
+            if (arm_is_sprr_enabled(env)) {
+                prot = pte_to_sprr_prot(env, ap, xn, pxn);
+                if (access_type == MMU_INST_FETCH && !(prot & PAGE_EXEC) &&
+                    !arm_is_guarded(env) &&
+                    (pte_to_sprr_prot_is_guarded(env, ap, xn, pxn, true) &
+                     PAGE_EXEC)) {
+                    fi->type = ARMFault_GXF_Abort;
+                    fi->level = level;
+                    return true;
+                }
+            } else {
+                prot = get_S1prot(env, mmu_idx, aarch64, user_rw, prot_rw,
+                                  xn, pxn, ptw->in_space, out_space);
+            }
         }
         result->f.prot = prot;
 
@@ -3830,7 +3956,9 @@ static bool get_phys_addr_nogpc(CPUARMState *env, S1Translate *ptw,
                                       result, fi);
 
     case ARMMMUIdx_Stage1_E0:
+    case ARMMMUIdx_Stage1_GE1:
     case ARMMMUIdx_Stage1_E1:
+    case ARMMMUIdx_Stage1_GE1_PAN:
     case ARMMMUIdx_Stage1_E1_PAN:
         /*
          * First stage lookup uses second stage for ptw; only
@@ -3850,6 +3978,12 @@ static bool get_phys_addr_nogpc(CPUARMState *env, S1Translate *ptw,
         ptw->in_ptw_idx = ptw_idx_for_stage_2(env, mmu_idx);
         break;
 
+    case ARMMMUIdx_GE10_1:
+        s1_mmu_idx = ARMMMUIdx_Stage1_GE1;
+        goto do_twostage;
+    case ARMMMUIdx_GE10_1_PAN:
+        s1_mmu_idx = ARMMMUIdx_Stage1_GE1_PAN;
+        goto do_twostage;
     case ARMMMUIdx_E10_0:
         s1_mmu_idx = ARMMMUIdx_Stage1_E0;
         goto do_twostage;
@@ -4007,19 +4141,26 @@ arm_mmu_idx_to_security_space(CPUARMState *env, ARMMMUIdx mmu_idx)
     switch (mmu_idx) {
     case ARMMMUIdx_E10_0:
     case ARMMMUIdx_E10_0_GCS:
+    case ARMMMUIdx_GE10_1:
     case ARMMMUIdx_E10_1:
+    case ARMMMUIdx_GE10_1_PAN:
     case ARMMMUIdx_E10_1_PAN:
     case ARMMMUIdx_E10_1_GCS:
     case ARMMMUIdx_E20_0:
     case ARMMMUIdx_E20_0_GCS:
+    case ARMMMUIdx_GE20_2:
     case ARMMMUIdx_E20_2:
+    case ARMMMUIdx_GE20_2_PAN:
     case ARMMMUIdx_E20_2_PAN:
     case ARMMMUIdx_E20_2_GCS:
     case ARMMMUIdx_Stage1_E0:
     case ARMMMUIdx_Stage1_E0_GCS:
+    case ARMMMUIdx_Stage1_GE1:
     case ARMMMUIdx_Stage1_E1:
+    case ARMMMUIdx_Stage1_GE1_PAN:
     case ARMMMUIdx_Stage1_E1_PAN:
     case ARMMMUIdx_Stage1_E1_GCS:
+    case ARMMMUIdx_GE2:
     case ARMMMUIdx_E2:
     case ARMMMUIdx_E2_GCS:
         ss = arm_security_space_below_el3(env);
@@ -4049,9 +4190,11 @@ arm_mmu_idx_to_security_space(CPUARMState *env, ARMMMUIdx mmu_idx)
     case ARMMMUIdx_MSUser:
         ss = ARMSS_Secure;
         break;
+    case ARMMMUIdx_GE3:
     case ARMMMUIdx_E3:
     case ARMMMUIdx_E3_GCS:
     case ARMMMUIdx_E30_0:
+    case ARMMMUIdx_GE30_3_PAN:
     case ARMMMUIdx_E30_3_PAN:
         if (arm_feature(env, ARM_FEATURE_AARCH64) &&
             cpu_isar_feature(aa64_rme, env_archcpu(env))) {
@@ -4129,10 +4272,14 @@ bool arm_cpu_translate_for_debug(CPUState *cs, vaddr addr,
      * unprivileged mmu idx, so we need to try with it.
      */
     switch (mmu_idx) {
+    case ARMMMUIdx_GE10_1:
     case ARMMMUIdx_E10_1:
+    case ARMMMUIdx_GE10_1_PAN:
     case ARMMMUIdx_E10_1_PAN:
         return arm_cpu_get_phys_addr(env, addr, result, ARMMMUIdx_E10_0);
+    case ARMMMUIdx_GE20_2:
     case ARMMMUIdx_E20_2:
+    case ARMMMUIdx_GE20_2_PAN:
     case ARMMMUIdx_E20_2_PAN:
         return arm_cpu_get_phys_addr(env, addr, result, ARMMMUIdx_E20_0);
     default:

@@ -48,6 +48,7 @@ void nvme_ns_init_format(NvmeNamespace *ns)
     /* no thin provisioning */
     id_ns->ncap = id_ns->nsze;
     id_ns->nuse = id_ns->ncap;
+    id_ns->nstype = cpu_to_le32(ns->params.nstype);
 
     ns->moff = nlbas << ns->lbaf.ds;
 
@@ -843,6 +844,7 @@ static void nvme_ns_realize(DeviceState *dev, Error **errp)
     NvmeSubsystem *subsys = n->subsys;
     uint32_t nsid = ns->params.nsid;
     int i;
+    NvmeIdCtrl *id = &n->id_ctrl;
 
     assert(subsys);
 
@@ -891,6 +893,45 @@ static void nvme_ns_realize(DeviceState *dev, Error **errp)
 
     if (!ns->params.shared) {
         ns->ctrl = n;
+    }
+
+    if (n->params.is_apple_ans && le32_to_cpu(ns->id_ns.nstype) == 1) {
+        if (ns->size < 1 * GiB) {
+            error_setg(errp, "ANS Root Namespace is empty or under 1GiB (check "
+                             "your disk parameters)");
+            return;
+        }
+
+        // 1=Hynix,3=Sandisk,4=Samsung,5=Toshiba
+        int id_vendor = 0x3;
+        int id_dimension = 1; // 0==2D,1==3D
+        // 3D: 0=3d-g1,1=3d-g2,2=3d-g3,4=BiCS 4
+        // 2d: 0=1x,1=1y,2=1z
+        int id_lithography = 0x2;
+        int id_density = 0x2;
+        int id_ecc_version = 0x1;
+        int id_plane = 0x2; // 2 << (id_plane - 1) == plane count
+        // int chip_die_index = 0x; // only used when vendor_index == 1 && density_index == 1, has weird encoding in id_standard_high
+
+        id->capacity = ns->size / GiB;
+        id->chip_id = 0x0; // 0=S3E,1=S1X,2=S4E,3=S5E
+        id->id_advanced = deposit64(0, 0, 5, id_vendor);
+        id->id_advanced = deposit64(id->id_advanced, 5, 8, id_lithography);
+        id->id_advanced = deposit64(id->id_advanced, 13, 4, id_density);
+        id->id_advanced = deposit64(id->id_advanced, 17, 4, id_dimension);
+        id->id_advanced = deposit64(id->id_advanced, 21, 5, id_plane);
+        id->id_advanced = deposit64(id->id_advanced, 30, 6, id_ecc_version);
+        id->id_standard_low = deposit32(0, 0, 3, id_vendor);
+        id->id_standard_low = deposit32(id->id_standard_low, 3, 4, id_lithography);
+        id->id_standard_low = deposit32(id->id_standard_low, 7, 2, id_density);
+        id->id_standard_low = deposit32(id->id_standard_low, 9, 3, id_dimension);
+        id->id_standard_low = deposit32(id->id_standard_low, 12, 2, id_plane);
+        id->id_standard_high = deposit32(0, 0, 1, id_ecc_version);
+
+        id->chip_revision = 0x10; // B0
+        id->ftl_rev_major = 23;
+        id->ftl_rev_minor = 1;
+        id->dm_version = 101;
     }
 }
 
@@ -1061,6 +1102,7 @@ static const Property nvme_ns_props[] = {
     DEFINE_PROP_BOOL("detached", NvmeNamespace, params.detached, false),
     DEFINE_PROP_BOOL("shared", NvmeNamespace, params.shared, true),
     DEFINE_PROP_UINT32("nsid", NvmeNamespace, params.nsid, 0),
+    DEFINE_PROP_UINT32("nstype", NvmeNamespace, params.nstype, 0),
     DEFINE_PROP_UUID_NODEFAULT("uuid", NvmeNamespace, params.uuid),
     DEFINE_PROP_NGUID_NODEFAULT("nguid", NvmeNamespace, params.nguid),
     DEFINE_PROP_UINT64("eui64", NvmeNamespace, params.eui64, 0),

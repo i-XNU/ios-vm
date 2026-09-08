@@ -20,7 +20,7 @@
 #define HCD_DWC3_H
 
 #include "qemu/osdep.h"
-#include "hw/register.h"
+#include "hw/core/register.h"
 #include "hw/usb/hcd-xhci-sysbus.h"
 #include "qemu/queue.h"
 #include "system/dma.h"
@@ -205,7 +205,7 @@ struct DWC3Class {
 #define TYPE_DWC3_USB_DEVICE "dwc3-usb-device"
 OBJECT_DECLARE_TYPE(DWC3DeviceState, USBDeviceClass, DWC3_USB_DEVICE)
 
-#define TYPE_DWC3_USB "dwc3-usb"
+#define TYPE_DWC3_USB "inferno-dwc3-usb"
 OBJECT_DECLARE_TYPE(DWC3State, DWC3Class, DWC3_USB)
 
 int dwc3_bd_map(DWC3State *s, DWC3BufferDesc *desc, USBPacket *p);

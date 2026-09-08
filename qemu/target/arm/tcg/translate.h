@@ -137,6 +137,8 @@ typedef struct DisasContext {
     /* True if AccType_UNPRIV should be used for LDTR et al */
     bool unpriv;
     /* True if v8.3-PAuth is active.  */
+    bool gxf_active;
+    bool guarded;
     bool pauth_active;
     /* True if v8.5-MTE access to tags is enabled; index with is_unpriv.  */
     bool ata[2];

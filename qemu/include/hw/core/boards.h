@@ -300,6 +300,7 @@ struct MachineClass {
     const char *default_nic;
     GPtrArray *compat_props;
     ram_addr_t default_ram_size;
+    ram_addr_t (*fixup_ram_size)(ram_addr_t size);
     const char *default_cpu_type;
     bool default_kernel_irqchip_split;
     bool option_rom_has_mr;

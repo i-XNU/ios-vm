@@ -19,9 +19,9 @@
 
 #include "qemu/osdep.h"
 #include "hw/display/apple_scaler.h"
-#include "hw/irq.h"
-#include "hw/registerfields.h"
-#include "hw/resettable.h"
+#include "hw/core/irq.h"
+#include "hw/core/registerfields.h"
+#include "hw/core/resettable.h"
 #include "qemu/lockable.h"
 #include "qemu/thread.h"
 #include "system/dma.h"
@@ -44,17 +44,17 @@
 // clang-format off
 REG32(GLBL_VER, 0x0)
 REG32(GLBL_CTRL, 0x4)
-    REG_FIELD(GLBL_CTRL, RESET, 0, 1)
+    FIELD(GLBL_CTRL, RESET, 0, 1)
 REG32(GLBL_STS, 0xC)
-    REG_FIELD(GLBL_STS, RUNNING, 0, 1)
+    FIELD(GLBL_STS, RUNNING, 0, 1)
 REG32(GLBL_IRQ_MASK, 0x1C)
 REG32(GLBL_IRQSTS, 0x20)
 REG32(GLBL_FRAMECNT, 0x24)
 // End: 0x60
 
 REG32(CTRL_COMMAND, 0x80)
-    REG_FIELD(CTRL_COMMAND, RUN, 0, 1)
-    REG_FIELD(CTRL_COMMAND, READ_ONLY, 1, 1)
+    FIELD(CTRL_COMMAND, RUN, 0, 1)
+    FIELD(CTRL_COMMAND, READ_ONLY, 1, 1)
 REG32(CTRL_DBG, 0x9C)
 REG32(CTRL_PIXEL_AVERAGING, 0xE4)
 // End: 0x10C
@@ -92,18 +92,18 @@ REG32(DST_CFG_SWIZZLE, 0x2C4)
 REG32(DST_CFG_SIZE, 0x2C8)
 // End: 0x2FC
 
-REG_FIELD(SRCDST_CFG_SWIZZLE, COMPONENT_0, 0, 2)
-REG_FIELD(SRCDST_CFG_SWIZZLE, COMPONENT_1, 8, 2)
-REG_FIELD(SRCDST_CFG_SWIZZLE, COMPONENT_2, 16, 2)
-REG_FIELD(SRCDST_CFG_SWIZZLE, COMPONENT_3, 24, 2)
-REG_FIELD(SRCDST_CFG_SIZE, WIDTH, 0, 15)
-REG_FIELD(SRCDST_CFG_SIZE, HEIGHT, 16, 15)
+FIELD(SRCDST_CFG_SWIZZLE, COMPONENT_0, 0, 2)
+FIELD(SRCDST_CFG_SWIZZLE, COMPONENT_1, 8, 2)
+FIELD(SRCDST_CFG_SWIZZLE, COMPONENT_2, 16, 2)
+FIELD(SRCDST_CFG_SWIZZLE, COMPONENT_3, 24, 2)
+FIELD(SRCDST_CFG_SIZE, WIDTH, 0, 15)
+FIELD(SRCDST_CFG_SIZE, HEIGHT, 16, 15)
 
 REG32(FLIP_ROTATE_CFG, 0x380)
-    REG_FIELD(FLIP_ROTATE_CFG, ROTATE_90, 0, 1)
-    REG_FIELD(FLIP_ROTATE_CFG, ROTATE_180, 1, 1)
-    REG_FIELD(FLIP_ROTATE_CFG, FLIP_Y, 2, 1)
-    REG_FIELD(FLIP_ROTATE_CFG, FLIP_X, 3, 1)
+    FIELD(FLIP_ROTATE_CFG, ROTATE_90, 0, 1)
+    FIELD(FLIP_ROTATE_CFG, ROTATE_180, 1, 1)
+    FIELD(FLIP_ROTATE_CFG, FLIP_Y, 2, 1)
+    FIELD(FLIP_ROTATE_CFG, FLIP_X, 3, 1)
 // End: 0x380
 
 REG32(CSC_CFG_CHROMA_DOWNSAMPLING, 0x900)
@@ -114,11 +114,11 @@ REG32(BORDER_FILL_CFG_RED_Y, 0x3038)
 REG32(BORDER_FILL_CFG_BLUE_CR, 0x303C)
 REG32(BORDER_FILL_CFG_GREEN_CB, 0x3040)
 REG32(BORDER_FILL_CFG_LUMA_OFFSETS, 0x3044)
-    REG_FIELD(BORDER_FILL_CFG_LUMA_OFFSETS, X, 0, 15)
-    REG_FIELD(BORDER_FILL_CFG_LUMA_OFFSETS, Y, 16, 15)
+    FIELD(BORDER_FILL_CFG_LUMA_OFFSETS, X, 0, 15)
+    FIELD(BORDER_FILL_CFG_LUMA_OFFSETS, Y, 16, 15)
 REG32(BORDER_FILL_CFG_CHROMA_OFFSETS, 0x3048)
-    REG_FIELD(BORDER_FILL_CFG_CHROMA_OFFSETS, X, 0, 15)
-    REG_FIELD(BORDER_FILL_CFG_CHROMA_OFFSETS, Y, 16, 15)
+    FIELD(BORDER_FILL_CFG_CHROMA_OFFSETS, X, 0, 15)
+    FIELD(BORDER_FILL_CFG_CHROMA_OFFSETS, Y, 16, 15)
 // End: 0x3048
 // clang-format on
 
@@ -191,13 +191,13 @@ static AppleScalerFormat apple_scaler_convert_hw_format(uint32_t hw_format,
     case 0x10060C:
         return APPLE_SCALER_FORMAT_YUV_420;
     case 0x1E00001:
-        if (REG_FIELD_EX32(hw_swizzle, SRCDST_CFG_SWIZZLE, COMPONENT_0) ==
+        if (FIELD_EX32(hw_swizzle, SRCDST_CFG_SWIZZLE, COMPONENT_0) ==
                 SWIZZLE_COMPONENT_BLUE &&
-            REG_FIELD_EX32(hw_swizzle, SRCDST_CFG_SWIZZLE, COMPONENT_1) ==
+            FIELD_EX32(hw_swizzle, SRCDST_CFG_SWIZZLE, COMPONENT_1) ==
                 SWIZZLE_COMPONENT_GREEN &&
-            REG_FIELD_EX32(hw_swizzle, SRCDST_CFG_SWIZZLE, COMPONENT_2) ==
+            FIELD_EX32(hw_swizzle, SRCDST_CFG_SWIZZLE, COMPONENT_2) ==
                 SWIZZLE_COMPONENT_RED &&
-            REG_FIELD_EX32(hw_swizzle, SRCDST_CFG_SWIZZLE, COMPONENT_3) ==
+            FIELD_EX32(hw_swizzle, SRCDST_CFG_SWIZZLE, COMPONENT_3) ==
                 SWIZZLE_COMPONENT_ALPHA) {
             return APPLE_SCALER_FORMAT_BGRA;
         }
@@ -216,7 +216,7 @@ apple_scaler_format_to_pixman(AppleScalerFormat format)
     case APPLE_SCALER_FORMAT_RGBA:
         return PIXMAN_r8g8b8a8;
     default:
-        assert_not_reached();
+        g_assert_not_reached();
     }
 }
 
@@ -281,8 +281,8 @@ static void apple_scaler_bh(void *opaque)
         return;
     }
 
-    src_width = REG_FIELD_EX32(scaler->size[SOURCE], SRCDST_CFG_SIZE, WIDTH);
-    src_height = REG_FIELD_EX32(scaler->size[SOURCE], SRCDST_CFG_SIZE, HEIGHT);
+    src_width = FIELD_EX32(scaler->size[SOURCE], SRCDST_CFG_SIZE, WIDTH);
+    src_height = FIELD_EX32(scaler->size[SOURCE], SRCDST_CFG_SIZE, HEIGHT);
     src_stride = scaler->stride[SOURCE][LUMA];
     SCALER_INFO("src w/h %ux%u stride 0x%X", src_width, src_height, src_stride);
     src_buf_size = src_height * src_stride;
@@ -298,8 +298,8 @@ static void apple_scaler_bh(void *opaque)
                              src_buf_size);
 #endif
 
-    dst_width = REG_FIELD_EX32(scaler->size[DEST], SRCDST_CFG_SIZE, WIDTH);
-    dst_height = REG_FIELD_EX32(scaler->size[DEST], SRCDST_CFG_SIZE, HEIGHT);
+    dst_width = FIELD_EX32(scaler->size[DEST], SRCDST_CFG_SIZE, WIDTH);
+    dst_height = FIELD_EX32(scaler->size[DEST], SRCDST_CFG_SIZE, HEIGHT);
     dst_stride = scaler->stride[DEST][LUMA];
     SCALER_INFO("dst w/h %ux%u stride 0x%X", dst_width, dst_height, dst_stride);
     dst_buf_size = dst_height * dst_stride;
@@ -351,7 +351,7 @@ static void apple_scaler_reg_write(void *opaque, hwaddr addr, uint64_t data,
         qemu_mutex_unlock(&scaler->lock);
         return;
     case R_GLBL_CTRL:
-        if (REG_FIELD_EX32(data, GLBL_CTRL, RESET)) {
+        if (FIELD_EX32(data, GLBL_CTRL, RESET)) {
             resettable_reset(OBJECT(scaler), RESET_TYPE_COLD);
         }
         return;
@@ -398,7 +398,7 @@ static void apple_scaler_reg_write(void *opaque, hwaddr addr, uint64_t data,
         reg = &scaler->size[DEST];
         break;
     case R_CTRL_COMMAND:
-        if (REG_FIELD_EX32(data, CTRL_COMMAND, RUN) &&
+        if (FIELD_EX32(data, CTRL_COMMAND, RUN) &&
             !qatomic_cmpxchg(&scaler->running, false, true)) {
             qemu_bh_schedule(scaler->bh);
         }
@@ -571,8 +571,8 @@ SysBusDevice *apple_scaler_create(AppleDTNode *node, MemoryRegion *dma_mr)
     uint64_t *reg;
     int i;
 
-    assert_nonnull(node);
-    assert_nonnull(dma_mr);
+    g_assert_nonnull(node);
+    g_assert_nonnull(dma_mr);
 
     dev = qdev_new(TYPE_APPLE_SCALER);
     sbd = SYS_BUS_DEVICE(dev);
@@ -586,7 +586,7 @@ SysBusDevice *apple_scaler_create(AppleDTNode *node, MemoryRegion *dma_mr)
     address_space_init(&scaler->dma_as, scaler->dma_mr, "scaler0.dma");
 
     prop = apple_dt_get_prop(node, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
     reg = (uint64_t *)prop->data;
     memory_region_init_io(&scaler->regs[0], OBJECT(scaler),
                           &apple_scaler_reg_ops, scaler, "scaler0.regs0",

@@ -18,3 +18,6 @@ arm_common_ss.add(when: 'CONFIG_APPLE_SOC', if_true: files(
     's8000.c',
     't8030.c',
 ))
+
+arm_common_ss.add(when: 'CONFIG_APPLE_SOC',
+                  if_true: [liblzfse, nettle, hogweed, gmp, png])

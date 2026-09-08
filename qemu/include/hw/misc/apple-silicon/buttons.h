@@ -21,7 +21,7 @@
 #define HW_MISC_APPLE_SILICON_BUTTONS_H
 
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 
 SysBusDevice *apple_buttons_create(AppleDTNode *node);
 

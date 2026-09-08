@@ -25,9 +25,9 @@
 #include "exec/hwaddr.h"
 #include "hw/arm/apple-silicon/a9.h"
 #include "hw/arm/apple-silicon/boot.h"
-#include "hw/boards.h"
+#include "hw/core/boards.h"
 #include "hw/cpu/cluster.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 #include "hw/usb/tcp-usb.h"
 #include "system/kvm.h"
 

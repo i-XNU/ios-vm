@@ -21,7 +21,7 @@
 #include "qemu/osdep.h"
 #include "crypto/cipher.h"
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/irq.h"
+#include "hw/core/irq.h"
 #include "hw/misc/apple-silicon/aes.h"
 #include "hw/misc/apple-silicon/aes_reg.h"
 #include "migration/vmstate.h"
@@ -731,7 +731,7 @@ SysBusDevice *apple_aes_create(AppleDTNode *node, uint32_t board_id)
     s->board_id = board_id;
 
     prop = apple_dt_get_prop(node, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
 
     reg = (uint64_t *)prop->data;
 

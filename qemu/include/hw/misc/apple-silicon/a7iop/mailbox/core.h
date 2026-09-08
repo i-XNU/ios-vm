@@ -22,9 +22,9 @@
 #define HW_MISC_APPLE_SILICON_A7IOP_MAILBOX_CORE_H
 
 #include "qemu/osdep.h"
-#include "block/aio.h"
+#include "qemu/aio.h"
 #include "hw/misc/apple-silicon/a7iop/base.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 #include "migration/vmstate.h"
 #include "qemu/queue.h"
 

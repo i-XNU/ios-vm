@@ -297,7 +297,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_override_reginfo[] = {
 static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     {
         .name = "GXF_CONFIG_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -310,7 +310,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "GXF_STATUS_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -323,7 +323,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "GXF_ENTER_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -336,7 +336,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "GXF_ABORT_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -349,7 +349,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "ASPSR_GL11",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -363,7 +363,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "SP_GL11",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -380,7 +380,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "TPIDR_GL11",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -397,7 +397,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "VBAR_GL11",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -414,7 +414,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "SPSR_GL11",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -431,7 +431,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "ESR_GL11",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -448,7 +448,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "ELR_GL11",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -465,7 +465,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "FAR_GL11",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -484,7 +484,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     // changes
     {
         .name = "SPRR_CONFIG_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -499,7 +499,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "SPRR_CONFIG_EL0",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -514,7 +514,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "SPRR_EL0BR0_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -532,7 +532,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "SPRR_EL0BR1_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -545,7 +545,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "SPRR_EL1BR0_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -558,7 +558,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "SPRR_EL1BR1_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -573,7 +573,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "MPRR_EL0BR0_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -586,7 +586,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "MPRR_EL0BR1_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -599,7 +599,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "MPRR_EL1BR0_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,
@@ -612,7 +612,7 @@ static const ARMCPRegInfo apple_a13_gxf_cp_reginfo[] = {
     },
     {
         .name = "MPRR_EL1BR1_EL1",
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .state = ARM_CP_STATE_AA64,
         .opc0 = 3,
         .opc1 = 6,

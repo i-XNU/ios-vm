@@ -20,8 +20,8 @@
 #ifndef HW_CHAR_APPLE_UART_H
 #define HW_CHAR_APPLE_UART_H
 
-#include "hw/or-irq.h"
-#include "hw/sysbus.h"
+#include "hw/core/or-irq.h"
+#include "hw/core/sysbus.h"
 #include "qom/object.h"
 #include "target/arm/cpu-qom.h"
 

@@ -258,3 +258,13 @@ config XLNX_ZYNQ_DDRC
     bool
 
 source macio/Kconfig
+
+config APPLE_SPMI_PMU
+    bool
+    depends on APPLE_SOC
+    depends on SPMI
+
+config APPLE_SPMI_BASEBAND
+    bool
+    depends on APPLE_SOC
+    depends on SPMI

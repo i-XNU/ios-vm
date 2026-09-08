@@ -21,7 +21,7 @@
 #include "qemu/osdep.h"
 #include "exec/hwaddr.h"
 #include "hw/misc/apple-silicon/a7iop/core.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 #include "qemu/lockable.h"
 #include "qemu/log.h"
 #include "system/memory.h"

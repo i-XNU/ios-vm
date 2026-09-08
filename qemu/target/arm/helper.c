@@ -8606,6 +8606,8 @@ void arm_log_exception(CPUState *cs)
             [EXCP_NMI] = "NMI",
             [EXCP_VINMI] = "Virtual IRQ NMI",
             [EXCP_VFNMI] = "Virtual FIQ NMI",
+            [EXCP_GENTER] = "Guarded Execution Enter",
+            [EXCP_GXF_ABORT] = "Guarded Execution Abort",
             [EXCP_MON_TRAP] = "Monitor Trap",
         };
 
@@ -9353,6 +9355,8 @@ static void arm_cpu_do_interrupt_aarch64(CPUState *cs)
     CPUARMState *env = &cpu->env;
     unsigned int new_el = env->exception.target_el;
     vaddr addr = env->cp15.vbar_el[new_el];
+    bool guarded = arm_is_guarded(env);
+    bool genter = cs->exception_index == EXCP_GENTER;
     uint64_t new_mode = aarch64_pstate_mode(new_el, true);
     uint64_t old_mode;
     unsigned int cur_el = arm_current_el(env);
@@ -9406,10 +9410,20 @@ static void arm_cpu_do_interrupt_aarch64(CPUState *cs)
         }
     }
 
+    if (guarded) {
+        addr = env->gxf.vbar_gl[new_el] | (addr & 0x7ff);
+    }
+
     switch (cs->exception_index) {
+    case EXCP_GENTER:
+        addr = env->gxf.gxf_enter_el[new_el];
+        break;
     case EXCP_GPC:
         qemu_log_mask(CPU_LOG_INT, "...with MFAR 0x%" PRIx64 "\n",
                       env->cp15.mfar_el3);
+        /* fall through */
+    case EXCP_GXF_ABORT:
+        addr = env->gxf.gxf_abort_el[new_el];
         /* fall through */
     case EXCP_PREFETCH_ABORT:
     case EXCP_DATA_ABORT:
@@ -9421,7 +9435,11 @@ static void arm_cpu_do_interrupt_aarch64(CPUState *cs)
             syndrome_is_sync_extabt(env->exception.syndrome)) {
             addr += 0x180;
         }
-        env->cp15.far_el[new_el] = env->exception.vaddress;
+        if (guarded) {
+            env->gxf.far_gl[new_el] = env->exception.vaddress;
+        } else {
+            env->cp15.far_el[new_el] = env->exception.vaddress;
+        }
         qemu_log_mask(CPU_LOG_INT, "...with FAR 0x%" PRIx64 "\n",
                       env->cp15.far_el[new_el]);
         /* fall through */
@@ -9469,7 +9487,11 @@ static void arm_cpu_do_interrupt_aarch64(CPUState *cs)
                                                 10, 5, rt);
             break;
         }
-        env->cp15.esr_el[new_el] = env->exception.syndrome;
+        if (guarded) {
+            env->gxf.esr_gl[new_el] = env->exception.syndrome;
+        } else {
+            env->cp15.esr_el[new_el] = env->exception.syndrome;
+        }
         break;
     case EXCP_IRQ:
     case EXCP_VIRQ:
@@ -9486,7 +9508,11 @@ static void arm_cpu_do_interrupt_aarch64(CPUState *cs)
         addr += 0x180;
         /* Construct the SError syndrome from IDS and ISS fields. */
         env->exception.syndrome = syn_serror(env->cp15.vsesr_el2 & 0x1ffffff);
-        env->cp15.esr_el[new_el] = env->exception.syndrome;
+        if (guarded) {
+            env->gxf.esr_gl[new_el] = env->exception.syndrome;
+        } else {
+            env->cp15.esr_el[new_el] = env->exception.syndrome;
+        }
         break;
     default:
         cpu_abort(cs, "Unhandled exception 0x%x\n", cs->exception_index);
@@ -9495,7 +9521,11 @@ static void arm_cpu_do_interrupt_aarch64(CPUState *cs)
     if (is_a64(env)) {
         old_mode = pstate_read(env);
         aarch64_save_sp(env, arm_current_el(env));
-        env->elr_el[new_el] = env->pc;
+        if (genter || guarded) {
+            env->gxf.elr_gl[new_el] = env->pc;
+        } else {
+            env->elr_el[new_el] = env->pc;
+        }
 
         if (cur_el == 1 && new_el == 1) {
             uint64_t hcr = arm_hcr_el2_eff(env);
@@ -9518,7 +9548,11 @@ static void arm_cpu_do_interrupt_aarch64(CPUState *cs)
 
         env->condexec_bits = 0;
     }
-    env->banked_spsr[aarch64_banked_spsr_index(new_el)] = old_mode;
+    if (genter || guarded) {
+        env->gxf.spsr_gl[new_el] = old_mode;
+    } else {
+        env->banked_spsr[aarch64_banked_spsr_index(new_el)] = old_mode;
+    }
 
     qemu_log_mask(CPU_LOG_INT, "...with SPSR 0x%" PRIx64 "\n", old_mode);
     qemu_log_mask(CPU_LOG_INT, "...with ELR 0x%" PRIx64 "\n",
@@ -9566,6 +9600,9 @@ static void arm_cpu_do_interrupt_aarch64(CPUState *cs)
 
     pstate_write(env, PSTATE_DAIF | new_mode);
     env->aarch64 = true;
+    if (genter) {
+        env->gxf.gxf_status_el[new_el] |= 1;
+    }
     aarch64_restore_sp(env, new_el);
 
     if (tcg_enabled()) {
@@ -10163,14 +10200,16 @@ ARMMMUIdx arm_mmu_idx_el(CPUARMState *env, int el)
         break;
     case 3:
         if (!arm_el_is_aa64(env, 3) && arm_pan_enabled(env)) {
-            return ARMMMUIdx_E30_3_PAN;
+            idx = ARMMMUIdx_E30_3_PAN;
+        } else {
+            idx = ARMMMUIdx_E3;
         }
-        return ARMMMUIdx_E3;
+        break;
     default:
         g_assert_not_reached();
     }
 
-    return idx;
+    return arm_is_guarded(env) && el > 0 ? arm_mmu_idx_guarded(idx) : idx;
 }
 
 ARMMMUIdx arm_mmu_idx(CPUARMState *env)

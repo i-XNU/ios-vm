@@ -19,6 +19,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
 #include "hw/misc/apple-silicon/a7iop/rtkit.h"
 #include "hw/misc/apple-silicon/smc.h"
 #include "migration/vmstate.h"
@@ -99,7 +100,7 @@ static SMCKey *apple_smc_new_key(uint32_t key, uint8_t size, SMCKeyType type,
     SMCKey *key_entry;
     SMCKeyData *data_entry;
 
-    assert_nonnull(out_data_entry);
+    g_assert_nonnull(out_data_entry);
 
     key_entry = g_new0(SMCKey, 1);
     data_entry = g_new0(SMCKeyData, 1);
@@ -142,7 +143,7 @@ void apple_smc_add_key(AppleSMCState *s, uint32_t key, uint8_t size,
     SMCKey *key_entry;
     SMCKeyData *data_entry;
 
-    assert_true((attr & SMC_ATTR_FUNC) == 0);
+    g_assert_true((attr & SMC_ATTR_FUNC) == 0);
 
     key_entry = apple_smc_new_key(key, size, type, attr, data, &data_entry);
 
@@ -156,7 +157,7 @@ void apple_smc_add_sensor(AppleSMCState *s, uint32_t key, uint8_t size,
     SMCKey *key_entry;
     SMCKeyData *data_entry;
 
-    assert_true((attr & SMC_ATTR_FUNC) == 0);
+    g_assert_true((attr & SMC_ATTR_FUNC) == 0);
 
     key_entry = apple_smc_new_key(key, size, type, attr, data, &data_entry);
     key_entry->is_sensor = true;
@@ -171,7 +172,7 @@ void apple_smc_add_key_func(AppleSMCState *s, uint32_t key, uint8_t size,
     SMCKey *key_entry;
     SMCKeyData *data_entry;
 
-    assert_true((attr & (SMC_ATTR_FUNC | SMC_ATTR_RW)) == 0);
+    g_assert_true((attr & (SMC_ATTR_FUNC | SMC_ATTR_RW)) == 0);
 
     attr |= SMC_ATTR_FUNC;
     if (reader != NULL) {
@@ -501,7 +502,7 @@ SysBusDevice *apple_smc_create(AppleDTNode *node, AppleA7IOPVersion version,
     int16_t batt_actual_amperage = 0x0;
     uint16_t batt_actual_voltage = batt_cell_voltage;
 
-    assert_cmphex(sram_size, <=, UINT32_MAX);
+    g_assert_cmphex(sram_size, <=, UINT32_MAX);
 
     dev = qdev_new(TYPE_APPLE_SMC_IOP);
     s = APPLE_SMC_IOP(dev);
@@ -509,10 +510,10 @@ SysBusDevice *apple_smc_create(AppleDTNode *node, AppleA7IOPVersion version,
     sbd = SYS_BUS_DEVICE(dev);
 
     child = apple_dt_get_node(node, "iop-smc-nub");
-    assert_nonnull(child);
+    g_assert_nonnull(child);
 
     prop = apple_dt_get_prop(node, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
 
     reg = (uint64_t *)prop->data;
 

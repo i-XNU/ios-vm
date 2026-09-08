@@ -64,6 +64,8 @@
 #define EXCP_NMI            26
 #define EXCP_VINMI          27
 #define EXCP_VFNMI          28
+#define EXCP_GENTER         30
+#define EXCP_GXF_ABORT      31
 #define EXCP_MON_TRAP       29   /* AArch32 trap to Monitor mode */
 /* NB: add new EXCP_ defines to the array in arm_log_exception() too */
 
@@ -219,6 +221,39 @@ typedef enum ARMFPStatusFlavour {
     FPST_STD,
     FPST_STD_F16,
 } ARMFPStatusFlavour;
+
+#define APRR_ATTR_X (1ULL)
+#define APRR_ATTR_W (2ULL)
+#define APRR_ATTR_R (4ULL)
+
+#define APRR_ATTR_WX  (APRR_ATTR_W | APRR_ATTR_X)
+#define APRR_ATTR_RX  (APRR_ATTR_R | APRR_ATTR_X)
+#define APRR_ATTR_RWX (APRR_ATTR_R | APRR_ATTR_W | APRR_ATTR_X)
+
+#define APRR_ATTR_NONE (0ULL)
+#define APRR_ATTR_MASK (APRR_ATTR_RWX)
+
+#define SPRR_ATTR_MASK (15ULL)
+
+#define APRR_SHIFT_FOR_IDX(x) \
+	((x) << 2ULL)
+
+#define APRR_EXTRACT_IDX_ATTR(_aprr_value, _idx) \
+	(((_aprr_value) >> APRR_SHIFT_FOR_IDX(_idx)) & APRR_ATTR_MASK)
+
+#define SPRR_SHIFT_FOR_IDX(x) \
+	((x) << 2ULL)
+
+#define SPRR_EXTRACT_IDX_ATTR(_sprr_value, _idx) \
+	(((_sprr_value) >> SPRR_SHIFT_FOR_IDX(_idx)) & SPRR_ATTR_MASK)
+
+#define SPRR_MASK_MASK (3ULL)
+
+#define SPRR_MASK_SHIFT_FOR_IDX(x) \
+	((x) << 1ULL)
+
+#define SPRR_MASK_EXTRACT_IDX_ATTR(_sprr_mask_value, _idx) \
+	(((_sprr_mask_value) >> SPRR_MASK_SHIFT_FOR_IDX(_idx)) & SPRR_MASK_MASK)
 #define FPST_COUNT  10
 
 /* Architecturally there are 128 PPIs in a GICv5 */
@@ -576,7 +611,32 @@ typedef struct CPUArchState {
         uint64_t mecid_rl_a_el3;
         uint64_t vmecid_p_el2;
         uint64_t vmecid_a_el2;
+        /* Apple-specific registers */
+        uint64_t vmsa_lock_el1;
+        uint64_t apctl_el1;
+        uint64_t apcfg_el1;
     } cp15;
+
+    struct {
+        uint64_t gxf_config_el[4];
+        uint64_t gxf_enter_el[4];
+        uint64_t gxf_status_el[4];
+        uint64_t gxf_abort_el[4];
+        uint64_t sp_gl[4];
+        uint64_t tpidr_gl[4];
+        uint64_t vbar_gl[4];
+        uint64_t spsr_gl[4];
+        uint64_t aspsr_gl[4];
+        uint64_t esr_gl[4];
+        uint64_t elr_gl[4];
+        uint64_t far_gl[4];
+    } gxf;
+
+    struct {
+        uint64_t sprr_el_br_el1[4][2];
+        uint64_t sprr_config_el[4];
+        uint64_t mprr_el_br_el1[4][2];
+    } sprr;
 
     struct {
         /* GICv5 CPU interface data */
@@ -719,6 +779,7 @@ typedef struct CPUArchState {
         ARMPACKey apda;
         ARMPACKey apdb;
         ARMPACKey apga;
+        ARMPACKey m;
     } keys;
 
     uint64_t scxtnum_el[4];
@@ -1170,6 +1231,9 @@ struct ArchCPU {
 
     /* Generic timer counter frequency, in Hz */
     uint64_t gt_cntfrq_hz;
+
+    uint64_t m_key_lo;
+    uint64_t m_key_hi;
 };
 
 typedef struct ARMCPUInfo {
@@ -1590,6 +1654,21 @@ void pmu_init(ARMCPU *cpu);
 #define PSTATE_MODE_EL1h 5
 #define PSTATE_MODE_EL1t 4
 #define PSTATE_MODE_EL0t 0
+
+/* VMSA_LOCK_EL1 */
+#define VMSA_LOCK_VBAR_EL1      (1ULL << 0)
+#define VMSA_LOCK_SCTLR_EL1     (1ULL << 1)
+#define VMSA_LOCK_TCR_EL1       (1ULL << 2)
+#define VMSA_LOCK_TTBR0_EL1     (1ULL << 3)
+#define VMSA_LOCK_TTBR1_EL1     (1ULL << 4)
+#define VMSA_LOCK_SCTLR_M_BIT   (1ULL << 63)
+/* APCTL_EL1 */
+#define APCTL_AppleMode         (1ULL << 0)
+#define APCTL_MKEYVld           (1ULL << 1)
+#define APCTL_KernKeyEn         (1ULL << 2)
+/* APCFG_EL1 */
+#define APCFG_EL1_ELXENKEY      (1ULL << 1)
+
 
 /* PSTATE bits that are accessed via SVCR and not stored in SPSR_ELx. */
 FIELD(SVCR, SM, 0, 1)
@@ -2162,6 +2241,7 @@ enum arm_features {
     ARM_FEATURE_CBAR, /* has cp15 CBAR */
     ARM_FEATURE_CBAR_RO, /* has cp15 CBAR and it is read-only */
     ARM_FEATURE_EL2, /* has EL2 Virtualization support */
+    ARM_FEATURE_GXF,
     ARM_FEATURE_EL3, /* has EL3 Secure monitor support */
     ARM_FEATURE_THUMB_DSP, /* DSP insns supported in the Thumb encodings */
     ARM_FEATURE_PMU, /* has PMU support */

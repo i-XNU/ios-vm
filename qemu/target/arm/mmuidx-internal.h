@@ -94,6 +94,32 @@ static inline bool regime_is_stage2(ARMMMUIdx idx)
     return FIELD_EX32(arm_mmuidx_table[idx], MMUIDXINFO, STAGE2);
 }
 
+static inline ARMMMUIdx arm_mmu_idx_guarded(ARMMMUIdx index)
+{
+    switch (index) {
+    case ARMMMUIdx_E10_1:
+        return ARMMMUIdx_GE10_1;
+    case ARMMMUIdx_E10_1_PAN:
+        return ARMMMUIdx_GE10_1_PAN;
+    case ARMMMUIdx_E20_2:
+        return ARMMMUIdx_GE20_2;
+    case ARMMMUIdx_E20_2_PAN:
+        return ARMMMUIdx_GE20_2_PAN;
+    case ARMMMUIdx_E2:
+        return ARMMMUIdx_GE2;
+    case ARMMMUIdx_E3:
+        return ARMMMUIdx_GE3;
+    case ARMMMUIdx_E30_3_PAN:
+        return ARMMMUIdx_GE30_3_PAN;
+    case ARMMMUIdx_Stage1_E1:
+        return ARMMMUIdx_Stage1_GE1;
+    case ARMMMUIdx_Stage1_E1_PAN:
+        return ARMMMUIdx_Stage1_GE1_PAN;
+    default:
+        return index;
+    }
+}
+
 /* Return true if this mmu index implies AccessType_GCS. */
 static inline bool regime_is_gcs(ARMMMUIdx idx)
 {

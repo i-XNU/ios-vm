@@ -23,7 +23,7 @@
 #include "qemu/osdep.h"
 #include "hw/arm/apple-silicon/dt.h"
 #include "hw/misc/apple-silicon/a7iop/core.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 #include "qom/object.h"
 
 #define TYPE_APPLE_SEP_SIM "apple-sep-sim"

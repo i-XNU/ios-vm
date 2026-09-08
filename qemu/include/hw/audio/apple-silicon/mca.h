@@ -22,7 +22,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/dma/apple_sio.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 #include "qom/object.h"
 
 #define APPLE_MCA_MMIO_SIO (0)

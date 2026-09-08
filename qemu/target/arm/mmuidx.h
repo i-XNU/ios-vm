@@ -174,6 +174,15 @@ typedef enum ARMMMUIdx {
     ARMMMUIdx_Phys_Root  = 20 | ARM_MMU_IDX_A,
     ARMMMUIdx_Phys_Realm = 21 | ARM_MMU_IDX_A,
 
+    /* Apple guarded execution translation regimes. */
+    ARMMMUIdx_GE10_1 = 22 | ARM_MMU_IDX_A,
+    ARMMMUIdx_GE10_1_PAN = 23 | ARM_MMU_IDX_A,
+    ARMMMUIdx_GE20_2 = 24 | ARM_MMU_IDX_A,
+    ARMMMUIdx_GE20_2_PAN = 25 | ARM_MMU_IDX_A,
+    ARMMMUIdx_GE2 = 26 | ARM_MMU_IDX_A,
+    ARMMMUIdx_GE3 = 27 | ARM_MMU_IDX_A,
+    ARMMMUIdx_GE30_3_PAN = 28 | ARM_MMU_IDX_A,
+
     /*
      * These are not allocated TLBs and are used only for AT system
      * instructions or for the first stage of an S12 page table walk.
@@ -183,6 +192,9 @@ typedef enum ARMMMUIdx {
     ARMMMUIdx_Stage1_E1_PAN = 2 | ARM_MMU_IDX_NOTLB,
     ARMMMUIdx_Stage1_E0_GCS = 3 | ARM_MMU_IDX_NOTLB,
     ARMMMUIdx_Stage1_E1_GCS = 4 | ARM_MMU_IDX_NOTLB,
+
+    ARMMMUIdx_Stage1_GE1 = 5 | ARM_MMU_IDX_NOTLB,
+    ARMMMUIdx_Stage1_GE1_PAN = 6 | ARM_MMU_IDX_NOTLB,
 
     /*
      * M-profile.
@@ -223,6 +235,14 @@ typedef enum ARMMMUIdxBit {
     TO_CORE_BIT(E30_3_PAN),
     TO_CORE_BIT(Stage2),
     TO_CORE_BIT(Stage2_S),
+
+    TO_CORE_BIT(GE10_1),
+    TO_CORE_BIT(GE10_1_PAN),
+    TO_CORE_BIT(GE20_2),
+    TO_CORE_BIT(GE20_2_PAN),
+    TO_CORE_BIT(GE2),
+    TO_CORE_BIT(GE3),
+    TO_CORE_BIT(GE30_3_PAN),
 
     TO_CORE_BIT(MUser),
     TO_CORE_BIT(MPriv),

@@ -2,7 +2,7 @@
 #define QEMU_SPMI_H
 
 #include "qemu/osdep.h"
-#include "hw/qdev-core.h"
+#include "hw/core/qdev.h"
 #include "qom/object.h"
 
 /* The QEMU SPMI implementation only supports transfers from master to slave

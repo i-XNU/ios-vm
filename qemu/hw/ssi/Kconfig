@@ -32,3 +32,8 @@ config PNV_SPI
 config ALLWINNER_A10_SPI
     bool
     select SSI
+
+config APPLE_SPI
+    bool
+    select SSI
+    depends on APPLE_SIO

@@ -22,10 +22,10 @@
 #include "hw/arm/apple-silicon/a13.h"
 #include "hw/arm/apple-silicon/a13_gxf.h"
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/irq.h"
-#include "hw/or-irq.h"
-#include "hw/qdev-properties.h"
-#include "hw/resettable.h"
+#include "hw/core/irq.h"
+#include "hw/core/or-irq.h"
+#include "hw/core/qdev-properties.h"
+#include "hw/core/resettable.h"
 #include "migration/vmstate.h"
 #include "qapi/error.h"
 #include "qemu/error-report.h"
@@ -35,6 +35,7 @@
 #include "system/address-spaces.h"
 #include "system/reset.h"
 #include "target/arm/cpregs.h"
+#include "target/arm/cpu-features.h"
 #include "arm-powerctl.h"
 
 #define VMSTATE_A13_CPREG(name) \
@@ -45,7 +46,7 @@
 
 #define A13_CPREG_DEF(p_name, p_op0, p_op1, p_crn, p_crm, p_op2, p_access, \
                       p_reset)                                             \
-    { .cp = CP_REG_ARM64_SYSREG_CP,                                        \
+    { .cp = CP_REG_ARM64_SYSREG,                                        \
       .name = #p_name,                                                     \
       .opc0 = p_op0,                                                       \
       .crn = p_crn,                                                        \
@@ -61,7 +62,7 @@
 
 #define A13_CLUSTER_CPREG_DEF(p_name, p_op0, p_op1, p_crn, p_crm, p_op2, \
                               p_access)                                  \
-    { .cp = CP_REG_ARM64_SYSREG_CP,                                      \
+    { .cp = CP_REG_ARM64_SYSREG,                                      \
       .name = #p_name,                                                   \
       .opc0 = p_op0,                                                     \
       .crn = p_crn,                                                      \
@@ -393,7 +394,7 @@ static void apple_a13_ipi_rr_local(CPUARMState *env, const ARMCPRegInfo *ri,
         apple_a13_deliver_ipi(dst_acpu, acpu->cpu_id, IPI_RR_TYPE_IMMEDIATE);
         break;
     default:
-        assert_not_reached();
+        g_assert_not_reached();
     }
 }
 
@@ -449,7 +450,7 @@ static void apple_a13_ipi_rr_global(CPUARMState *env, const ARMCPRegInfo *ri,
         apple_a13_deliver_ipi(dst_acpu, acpu->cpu_id, IPI_RR_TYPE_IMMEDIATE);
         break;
     default:
-        assert_not_reached();
+        g_assert_not_reached();
     }
 }
 
@@ -563,7 +564,7 @@ static const ARMCPRegInfo apple_a13_cp_reginfo_tcg[] = {
     A13_CLUSTER_CPREG_DEF(CTRR_CTL_EL1, 3, 4, 15, 2, 5, PL1_RW),
     A13_CLUSTER_CPREG_DEF(CTRR_LOCK_EL1, 3, 4, 15, 2, 2, PL1_RW),
     {
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .name = "ARM64_REG_IPI_RR_LOCAL",
         .opc0 = 3,
         .opc1 = 5,
@@ -577,7 +578,7 @@ static const ARMCPRegInfo apple_a13_cp_reginfo_tcg[] = {
         .writefn = apple_a13_ipi_rr_local,
     },
     {
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .name = "ARM64_REG_IPI_RR_GLOBAL",
         .opc0 = 3,
         .opc1 = 5,
@@ -591,7 +592,7 @@ static const ARMCPRegInfo apple_a13_cp_reginfo_tcg[] = {
         .writefn = apple_a13_ipi_rr_global,
     },
     {
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .name = "ARM64_REG_IPI_SR",
         .opc0 = 3,
         .opc1 = 5,
@@ -605,7 +606,7 @@ static const ARMCPRegInfo apple_a13_cp_reginfo_tcg[] = {
         .writefn = apple_a13_ipi_write_sr,
     },
     {
-        .cp = CP_REG_ARM64_SYSREG_CP,
+        .cp = CP_REG_ARM64_SYSREG,
         .name = "ARM64_REG_IPI_CR",
         .opc0 = 3,
         .opc1 = 5,
@@ -693,23 +694,23 @@ AppleA13State *apple_a13_create(const char *name, uint32_t cpu_id,
 
     mpidr = acpu->phys_id | BIT_ULL(31);
 
-    cpu->midr = REG_FIELD_DP64(0, MIDR_EL1, IMPLEMENTER, 0x61); // Apple
-    cpu->midr = REG_FIELD_DP64(cpu->midr, MIDR_EL1, ARCHITECTURE, 0x0f);
+    cpu->midr = FIELD_DP64(0, MIDR_EL1, IMPLEMENTER, 0x61); // Apple
+    cpu->midr = FIELD_DP64(cpu->midr, MIDR_EL1, ARCHITECTURE, 0x0f);
     /* chip-revision = (variant << 4) | (revision) */
-    cpu->midr = REG_FIELD_DP64(cpu->midr, MIDR_EL1, VARIANT, 0x1);
-    cpu->midr = REG_FIELD_DP64(cpu->midr, MIDR_EL1, REVISION, 0x1);
+    cpu->midr = FIELD_DP64(cpu->midr, MIDR_EL1, VARIANT, 0x1);
+    cpu->midr = FIELD_DP64(cpu->midr, MIDR_EL1, REVISION, 0x1);
 
     switch (cluster_type) {
     case 'P': // Lightning
         mpidr |= (1 << ARM_AFF2_SHIFT);
-        cpu->midr = REG_FIELD_DP64(cpu->midr, MIDR_EL1, PARTNUM, 0x12);
+        cpu->midr = FIELD_DP64(cpu->midr, MIDR_EL1, PARTNUM, 0x12);
         break;
     case 'E': // Thunder
-        cpu->midr = REG_FIELD_DP64(cpu->midr, MIDR_EL1, PARTNUM, 0x13);
+        cpu->midr = FIELD_DP64(cpu->midr, MIDR_EL1, PARTNUM, 0x13);
         break;
     case 'S': // SEP
         mpidr |= (0xb << ARM_AFF1_SHIFT);
-        cpu->midr = REG_FIELD_DP64(cpu->midr, MIDR_EL1, PARTNUM, 0x15);
+        cpu->midr = FIELD_DP64(cpu->midr, MIDR_EL1, PARTNUM, 0x15);
         break;
     default:
         break;

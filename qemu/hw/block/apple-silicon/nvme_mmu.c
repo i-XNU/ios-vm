@@ -173,7 +173,7 @@ static void apple_nvme_mmu_start(AppleNVMeMMUState *s)
     config |= PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER;
     pci_default_write_config(pci_dev, PCI_COMMAND, config, 4);
 
-    assert_true(pci_dev->bus_master_enable_region.enabled);
+    g_assert_true(pci_dev->bus_master_enable_region.enabled);
 }
 
 SysBusDevice *apple_nvme_mmu_from_node(AppleDTNode *node, PCIBus *pci_bus)
@@ -204,7 +204,7 @@ SysBusDevice *apple_nvme_mmu_from_node(AppleDTNode *node, PCIBus *pci_bus)
     object_property_add_child(OBJECT(dev), "nvme", OBJECT(s->nvme));
 
     prop = apple_dt_get_prop(node, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
 
     reg = (uint64_t *)prop->data;
 
@@ -226,7 +226,7 @@ static void apple_nvme_mmu_realize(DeviceState *dev, Error **errp)
 
     PCIDevice *pci_dev = PCI_DEVICE(s->nvme);
     qdev_realize(DEVICE(s->nvme), BUS(s->pci_bus), &error_fatal);
-    assert_true(pci_is_express(pci_dev));
+    g_assert_true(pci_is_express(pci_dev));
     pcie_endpoint_cap_init(pci_dev, 0);
     pcie_cap_deverr_init(pci_dev);
 
@@ -243,13 +243,13 @@ static void apple_nvme_mmu_realize(DeviceState *dev, Error **errp)
     if (port->maximum_link_speed == 2) {
         // S8000's baseband actually seems to have 1, not 2. s3e has 2.
         pcie_cap_fill_link_ep_usp(pci_dev, QEMU_PCI_EXP_LNK_X2,
-                                  QEMU_PCI_EXP_LNK_5GT);
+                                  QEMU_PCI_EXP_LNK_5GT, false);
     }
 #if 0
     // TODO?: for T8010
     if (port->maximum_link_speed == 3) {
         pcie_cap_fill_link_ep_usp(pci_dev, QEMU_PCI_EXP_LNK_X2,
-                                  QEMU_PCI_EXP_LNK_8GT);
+                                  QEMU_PCI_EXP_LNK_8GT, false);
     }
 #endif
 #endif

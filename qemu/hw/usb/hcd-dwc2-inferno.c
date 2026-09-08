@@ -32,9 +32,9 @@
  */
 
 #include "qemu/osdep.h"
-#include "hw/qdev-properties.h"
-#include "hw/usb/dwc2-regs.h"
-#include "hw/usb/hcd-dwc2.h"
+#include "hw/core/qdev-properties.h"
+#include "dwc2-regs-inferno.h"
+#include "hw/usb/hcd-dwc2-inferno.h"
 #include "migration/vmstate.h"
 #include "qapi/error.h"
 #include "qemu/cutils.h"
@@ -1233,7 +1233,7 @@ static void dwc2_device_process_packet(DWC2State *s, USBPacket *p)
                     mps = 8;
                     break;
                 default:
-                    assert_not_reached();
+                    g_assert_not_reached();
                     break;
                 }
             } else {
@@ -1402,7 +1402,7 @@ static void dwc2_device_process_packet(DWC2State *s, USBPacket *p)
                     mps = 8;
                     break;
                 default:
-                    assert_not_reached();
+                    g_assert_not_reached();
                     break;
                 }
             } else {
@@ -1565,7 +1565,7 @@ static void dwc2_device_process_packet(DWC2State *s, USBPacket *p)
         }
         break;
     default:
-        assert_not_reached();
+        g_assert_not_reached();
         break;
     }
     dwc2_update_ep_irq(s, ep);
@@ -2407,7 +2407,7 @@ static const VMStateDescription vmstate_dwc2_state_packet = {
         },
 };
 
-const VMStateDescription vmstate_dwc2_state = {
+const VMStateDescription vmstate_inferno_dwc2_state = {
     .name = "dwc2",
     .version_id = 1,
     .minimum_version_id = 1,
@@ -2482,7 +2482,7 @@ static void dwc2_class_init(ObjectClass *klass, const void *data)
     ResettableClass *rc = RESETTABLE_CLASS(klass);
 
     dc->realize = dwc2_realize;
-    dc->vmsd = &vmstate_dwc2_state;
+    dc->vmsd = &vmstate_inferno_dwc2_state;
     set_bit(DEVICE_CATEGORY_USB, dc->categories);
     device_class_set_props(dc, dwc2_usb_properties);
     resettable_class_set_parent_phases(rc, dwc2_reset_enter, dwc2_reset_hold,

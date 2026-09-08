@@ -22,7 +22,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 
 #define TYPE_SYNOPSYS_MIPI_DSIM "synopsys-mipi-dsim"
 OBJECT_DECLARE_SIMPLE_TYPE(SynopsysMIPIDSIMState, SYNOPSYS_MIPI_DSIM);

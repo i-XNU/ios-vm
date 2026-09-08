@@ -357,3 +357,8 @@ loongarch_extioi_writew(uint64_t addr, uint64_t val) "addr: 0x%"PRIx64 "val: 0x%
 # riscv_aplic.c
 riscv_aplic_read(uint64_t offset, unsigned size, uint64_t value) "offset: 0x%" PRIx64 ", size: %u, value: 0x%" PRIx64
 riscv_aplic_write(uint64_t offset, unsigned size, uint64_t value) "offset: 0x%" PRIx64 ", size: %u, value: 0x%" PRIx64
+
+aic_enable_irq(int irq) "AIC: Enabling IRQ %d"
+aic_disable_irq(int irq) "AIC: Disabling IRQ %d"
+aic_set_irq(int irq, int level) "AIC: External IRQ %d level set to %d"
+aic_new_irq(int irq) "AIC: First time unmasking IRQ %d"

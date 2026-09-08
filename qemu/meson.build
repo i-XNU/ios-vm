@@ -2112,7 +2112,7 @@ if not get_option('libdaxctl').auto() or have_system
                          version: '>=57', method: 'pkg-config')
 endif
 tasn1 = not_found
-if gnutls.found()
+if gnutls.found() or have_system
   tasn1 = dependency('libtasn1',
                      required: false,
                      method: 'pkg-config')
@@ -3605,6 +3605,11 @@ if have_system
     'hw/acpi',
     'hw/adc',
     'hw/alpha',
+    'hw/arm/apple-silicon',
+    'hw/misc/apple-silicon',
+    'hw/misc/apple-silicon/a7iop',
+    'hw/misc/apple-silicon/a7iop/mailbox',
+    'hw/spmi',
     'hw/arm',
     'hw/audio',
     'hw/block',

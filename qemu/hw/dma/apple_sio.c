@@ -18,6 +18,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
 #include "hw/dma/apple_sio.h"
 #include "hw/misc/apple-silicon/a7iop/rtkit.h"
 #include "migration/vmstate.h"
@@ -307,7 +308,7 @@ uint64_t apple_sio_dma_read(AppleSIODMAEndpoint *ep, void *buffer, uint64_t len)
     uint64_t iovec_len;
     uint64_t actual_len = 0;
 
-    assert_cmpuint(ep->direction, ==, DMA_DIRECTION_TO_DEVICE);
+    g_assert_cmpuint(ep->direction, ==, DMA_DIRECTION_TO_DEVICE);
 
     if (len == 0) {
         return 0;
@@ -342,7 +343,7 @@ uint64_t apple_sio_dma_write(AppleSIODMAEndpoint *ep, void *buffer,
     uint64_t iovec_len;
     uint64_t actual_len = 0;
 
-    assert_cmpuint(ep->direction, ==, DMA_DIRECTION_FROM_DEVICE);
+    g_assert_cmpuint(ep->direction, ==, DMA_DIRECTION_FROM_DEVICE);
 
     if (len == 0) {
         return 0;
@@ -479,7 +480,7 @@ static void apple_sio_dma(AppleSIOState *s, AppleSIODMAEndpoint *ep,
         // Firestorm$Inferno/18A5351d/sio.bndb@00003bc4
         // Firestorm$Inferno/18A5351d/kernelcache.research.iphone12b.bndb@fffffff0085d2b80
         // -- end internal references --
-        assert_cmphex(m.param, ==, 0);
+        g_assert_cmphex(m.param, ==, 0);
 
         segment_addr = s->segment_base + (m.data * 0xC);
         if (dma_memory_read(&s->dma_as, segment_addr + 0x3C, &segment_count,
@@ -628,7 +629,7 @@ static void apple_sio_realize(DeviceState *dev, Error **errp)
     obj = object_property_get_link(OBJECT(dev), "dma-mr", &error_abort);
 
     s->dma_mr = MEMORY_REGION(obj);
-    assert_nonnull(s->dma_mr);
+    g_assert_nonnull(s->dma_mr);
     address_space_init(&s->dma_as, s->dma_mr, "sio.dma-as");
 
     for (int i = 0; i < SIO_NUM_EPS; ++i) {
@@ -826,7 +827,7 @@ SysBusDevice *apple_sio_from_node(AppleDTNode *node, AppleA7IOPVersion version,
     AppleDTProp *prop;
     uint64_t *reg;
 
-    assert_false(gtimer_freq == 0);
+    g_assert_false(gtimer_freq == 0);
 
     dev = qdev_new(TYPE_APPLE_SIO);
     s = APPLE_SIO(dev);
@@ -839,10 +840,10 @@ SysBusDevice *apple_sio_from_node(AppleDTNode *node, AppleA7IOPVersion version,
     s->gtimer_freq = gtimer_freq;
 
     child = apple_dt_get_node(node, "iop-sio-nub");
-    assert_nonnull(child);
+    g_assert_nonnull(child);
 
     prop = apple_dt_get_prop(node, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
 
     reg = (uint64_t *)prop->data;
 

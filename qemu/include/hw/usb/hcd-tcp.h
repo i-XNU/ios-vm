@@ -21,8 +21,8 @@
 #define HW_USB_HCD_TCP_H
 
 #include "qemu/osdep.h"
-#include "hw/sysbus.h"
-#include "hw/usb.h"
+#include "hw/core/sysbus.h"
+#include "hw/usb/usb.h"
 #include "hw/usb/tcp-usb.h"
 #include "io/channel.h"
 #include "qemu/coroutine.h"

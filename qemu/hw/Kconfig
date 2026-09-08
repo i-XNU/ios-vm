@@ -90,3 +90,5 @@ config XLNX_ZYNQMP
     select PTIMER
     select XLNX_BBRAM
     select XLNX_EFUSE_ZYNQMP
+
+source spmi/Kconfig

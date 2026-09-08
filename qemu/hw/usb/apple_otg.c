@@ -21,7 +21,7 @@
 #include "qemu/osdep.h"
 #include "hw/arm/apple-silicon/dt.h"
 #include "hw/usb/apple_otg.h"
-#include "hw/usb/hcd-dwc2.h"
+#include "hw/usb/hcd-dwc2-inferno.h"
 #include "hw/usb/hcd-tcp.h"
 #include "migration/vmstate.h"
 #include "qapi/error.h"
@@ -216,9 +216,9 @@ DeviceState *apple_otg_from_node(AppleDTNode *node)
     sysbus_init_mmio(sbd, &s->usbctl);
 
     child = apple_dt_get_node(node, "usb-device");
-    assert_nonnull(child);
+    g_assert_nonnull(child);
     prop = apple_dt_get_prop(child, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
 
     object_initialize_child(OBJECT(dev), "dwc2", &s->dwc2, TYPE_DWC2_USB);
     memory_region_init_alias(

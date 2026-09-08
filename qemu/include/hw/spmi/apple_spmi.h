@@ -23,7 +23,7 @@
 #include "qemu/osdep.h"
 #include "hw/arm/apple-silicon/dt.h"
 #include "hw/spmi/spmi.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 #include "qemu/fifo32.h"
 #include "qemu/queue.h"
 #include "qom/object.h"

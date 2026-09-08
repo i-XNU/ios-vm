@@ -19,7 +19,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/audio/apple-silicon/cs42l77.h"
-#include "hw/qdev-core.h"
+#include "hw/core/qdev.h"
 #include "hw/ssi/ssi.h"
 #include "migration/vmstate.h"
 #include "qemu/bswap.h"

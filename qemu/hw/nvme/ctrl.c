@@ -251,6 +251,9 @@ static const bool nvme_feature_support[NVME_FID_MAX] = {
     [NVME_WRITE_ATOMICITY]          = true,
     [NVME_ASYNCHRONOUS_EVENT_CONF]  = true,
     [NVME_TIMESTAMP]                = true,
+    [NVME_NAND_INFO_LOW]            = true,
+    [NVME_NAND_INFO_HIGH]           = true,
+    [NVME_MSP_TYPE]                 = true,
     [NVME_HOST_BEHAVIOR_SUPPORT]    = true,
     [NVME_COMMAND_SET_PROFILE]      = true,
     [NVME_FDP_MODE]                 = true,
@@ -303,6 +306,7 @@ static const uint32_t nvme_cse_iocs_nvm_default[256] = {
     [NVME_CMD_COMPARE]              = NVME_CMD_EFF_CSUPP,
     [NVME_CMD_IO_MGMT_RECV]         = NVME_CMD_EFF_CSUPP,
     [NVME_CMD_IO_MGMT_SEND]         = NVME_CMD_EFF_CSUPP | NVME_CMD_EFF_LBCC,
+    [NVME_CMD_REPRIORITIZE]         = NVME_CMD_EFF_CSUPP,
 };
 
 static const uint32_t nvme_cse_iocs_zoned_default[256] = {
@@ -320,6 +324,7 @@ static const uint32_t nvme_cse_iocs_zoned_default[256] = {
     [NVME_CMD_ZONE_APPEND]          = NVME_CMD_EFF_CSUPP | NVME_CMD_EFF_LBCC,
     [NVME_CMD_ZONE_MGMT_SEND]       = NVME_CMD_EFF_CSUPP | NVME_CMD_EFF_LBCC,
     [NVME_CMD_ZONE_MGMT_RECV]       = NVME_CMD_EFF_CSUPP,
+    [NVME_CMD_REPRIORITIZE]         = NVME_CMD_EFF_CSUPP,
 };
 
 static void nvme_process_sq(void *opaque);
@@ -593,7 +598,7 @@ static int nvme_addr_read(NvmeCtrl *n, hwaddr addr, void *buf, int size)
         return 0;
     }
 
-    return pci_dma_read(PCI_DEVICE(n), addr, buf, size);
+    return pci_dma_read(&n->parent_obj, addr, buf, size);
 }
 
 static int nvme_addr_write(NvmeCtrl *n, hwaddr addr, const void *buf, int size)
@@ -613,7 +618,7 @@ static int nvme_addr_write(NvmeCtrl *n, hwaddr addr, const void *buf, int size)
         return 0;
     }
 
-    return pci_dma_write(PCI_DEVICE(n), addr, buf, size);
+    return pci_dma_write(&n->parent_obj, addr, buf, size);
 }
 
 static bool nvme_nsid_valid(NvmeCtrl *n, uint32_t nsid)
@@ -658,7 +663,7 @@ static uint8_t nvme_sq_empty(NvmeSQueue *sq)
 
 static void nvme_irq_check(NvmeCtrl *n)
 {
-    PCIDevice *pci = PCI_DEVICE(n);
+    PCIDevice *pci = &n->parent_obj;
     uint32_t intms = ldl_le_p(&n->bar.intms);
 
     if (msix_enabled(pci)) {
@@ -679,7 +684,7 @@ static void nvme_irq_check(NvmeCtrl *n)
 
 static void nvme_irq_assert(NvmeCtrl *n, NvmeCQueue *cq)
 {
-    PCIDevice *pci = PCI_DEVICE(n);
+    PCIDevice *pci = &n->parent_obj;
 
     if (cq->irq_enabled) {
         if (msix_enabled(pci)) {
@@ -699,7 +704,7 @@ static void nvme_irq_assert(NvmeCtrl *n, NvmeCQueue *cq)
 static void nvme_irq_deassert(NvmeCtrl *n, NvmeCQueue *cq)
 {
     if (cq->irq_enabled) {
-        if (msix_enabled(PCI_DEVICE(n))) {
+        if (msix_enabled(&n->parent_obj)) {
             return;
         } else {
             assert(cq->vector < 32);
@@ -723,7 +728,7 @@ static void nvme_req_clear(NvmeRequest *req)
 static inline void nvme_sg_init(NvmeCtrl *n, NvmeSg *sg, bool dma)
 {
     if (dma) {
-        pci_dma_sglist_init(&sg->qsg, PCI_DEVICE(n), 0);
+        pci_dma_sglist_init(&sg->qsg, &n->parent_obj, 0);
         sg->flags = NVME_SG_DMA;
     } else {
         qemu_iovec_init(&sg->iov, 0);
@@ -1502,13 +1507,13 @@ static void nvme_update_cq_eventidx(const NvmeCQueue *cq)
 {
     trace_pci_nvme_update_cq_eventidx(cq->cqid, cq->head);
 
-    stl_le_pci_dma(PCI_DEVICE(cq->ctrl), cq->ei_addr, cq->head,
+    stl_le_pci_dma(&cq->ctrl->parent_obj, cq->ei_addr, cq->head,
                    MEMTXATTRS_UNSPECIFIED);
 }
 
 static void nvme_update_cq_head(NvmeCQueue *cq)
 {
-    ldl_le_pci_dma(PCI_DEVICE(cq->ctrl), cq->db_addr, &cq->head,
+    ldl_le_pci_dma(&cq->ctrl->parent_obj, cq->db_addr, &cq->head,
                    MEMTXATTRS_UNSPECIFIED);
 
     trace_pci_nvme_update_cq_head(cq->cqid, cq->head);
@@ -4663,6 +4668,8 @@ static uint16_t __nvme_io_cmd_nvm(NvmeCtrl *n, NvmeRequest *req)
         return nvme_io_mgmt_recv(n, req);
     case NVME_CMD_IO_MGMT_SEND:
         return nvme_io_mgmt_send(n, req);
+    case NVME_CMD_REPRIORITIZE:
+        return NVME_SUCCESS;
     }
 
     g_assert_not_reached();
@@ -4938,14 +4945,19 @@ static void __nvme_init_sq(NvmeSQueue *sq)
 }
 
 static void nvme_init_sq(NvmeSQueue *sq, NvmeCtrl *n, uint64_t dma_addr,
-                         uint16_t sqid, uint16_t cqid, uint16_t size)
+                         uint16_t sqid, uint16_t cqid, uint16_t size,
+                         uint32_t entry_count)
 {
     sq->ctrl = n;
     sq->dma_addr = dma_addr;
     sq->sqid = sqid;
+    sq->entry_count = entry_count;
     sq->size = size;
     sq->cqid = cqid;
     sq->head = sq->tail = 0;
+    if (!sq->entry_count) {
+        sq->entry_count = NVME_SQES;
+    }
     __nvme_init_sq(sq);
 }
 
@@ -4960,11 +4972,15 @@ static void nvme_restore_sq(NvmeSQueue *sq_from)
         sq->dma_addr = sq_from->dma_addr;
         sq->sqid = sq_from->sqid;
         sq->size = sq_from->size;
+        sq->entry_count = NVME_SQES;
         sq->cqid = sq_from->cqid;
         sq->head = sq_from->head;
         sq->tail = sq_from->tail;
     }
 
+    if (!sq->entry_count) {
+        sq->entry_count = NVME_SQES;
+    }
     __nvme_init_sq(sq);
 }
 
@@ -5002,7 +5018,7 @@ static uint16_t nvme_create_sq(NvmeCtrl *n, NvmeRequest *req)
         return NVME_INVALID_FIELD | NVME_DNR;
     }
     sq = g_malloc0(sizeof(*sq));
-    nvme_init_sq(sq, n, prp1, sqid, cqid, qsize + 1);
+    nvme_init_sq(sq, n, prp1, sqid, cqid, qsize + 1, NVME_CC_IOSQES(n->bar.cc));
     return NVME_SUCCESS;
 }
 
@@ -5582,7 +5598,7 @@ static uint16_t nvme_get_log(NvmeCtrl *n, NvmeRequest *req)
 
 static void nvme_free_cq(NvmeCQueue *cq, NvmeCtrl *n)
 {
-    PCIDevice *pci = PCI_DEVICE(n);
+    PCIDevice *pci = &n->parent_obj;
     uint16_t offset = (cq->cqid << 3) + (1 << 2);
 
     n->cq[cq->cqid] = NULL;
@@ -5719,7 +5735,7 @@ static uint16_t nvme_create_cq(NvmeCtrl *n, NvmeRequest *req)
     trace_pci_nvme_create_cq(prp1, cqid, vector, qsize, qflags,
                              NVME_CQ_FLAGS_IEN(qflags) != 0);
 
-    if (iosqes != NVME_SQES || iocqes != NVME_CQES) {
+    if (iosqes != (n->params.is_apple_ans ? 7 : NVME_SQES) || iocqes != NVME_CQES) {
         trace_pci_nvme_err_invalid_create_cq_entry_size(iosqes, iocqes);
         return NVME_MAX_QSIZE_EXCEEDED | NVME_DNR;
     }
@@ -5736,7 +5752,7 @@ static uint16_t nvme_create_cq(NvmeCtrl *n, NvmeRequest *req)
         trace_pci_nvme_err_invalid_create_cq_addr(prp1);
         return NVME_INVALID_PRP_OFFSET | NVME_DNR;
     }
-    if (unlikely(!msix_enabled(PCI_DEVICE(n)) && vector)) {
+    if (unlikely(!msix_enabled(&n->parent_obj) && vector)) {
         trace_pci_nvme_err_invalid_create_cq_vector(vector);
         return NVME_INVALID_IRQ_VECTOR | NVME_DNR;
     }
@@ -6402,6 +6418,11 @@ static uint16_t nvme_get_feature(NvmeCtrl *n, NvmeRequest *req)
 
     trace_pci_nvme_getfeat(nvme_cid(req), nsid, fid, sel, dw11);
 
+    if ((fid == NVME_NAND_INFO_LOW || fid == NVME_NAND_INFO_HIGH ||
+         fid == NVME_MSP_TYPE) && !n->params.is_apple_ans) {
+        return NVME_INVALID_FIELD | NVME_DNR;
+    }
+
     if (!nvme_feature_support[fid]) {
         return NVME_INVALID_FIELD | NVME_DNR;
     }
@@ -6489,6 +6510,24 @@ static uint16_t nvme_get_feature(NvmeCtrl *n, NvmeRequest *req)
         goto out;
     case NVME_TIMESTAMP:
         return nvme_get_feature_timestamp(n, req);
+    case NVME_NAND_INFO_LOW:
+        //result = 0xffffff; // original (t302), Invalid-FW-File.pak
+        result = 0x0800A117; // t302
+        //result = 0x201931B; // S3E
+        goto out;
+    case NVME_NAND_INFO_HIGH:
+        //result = 0; // original (t302), and S3E
+        result = 0x00000001; // t302
+        goto out;
+    case NVME_MSP_TYPE:
+        // -1 == S3E, 0 == S4E, 1 == M9, 2 == t302, 3 == Turks, 4 == t8310,
+        // 5 == t303, others Unknown MSP type: 0x...
+        result = 2; // original, t302
+        //result = -1; // S3E
+        // using S3E with a real id might trigger some error case in combination
+        // with NVME_ADM_CMD_MAYBE_BFH_OFW, but not with t302, which also uses
+        // it.
+        goto out;
     case NVME_HOST_BEHAVIOR_SUPPORT:
         return nvme_c2h(n, (uint8_t *)&n->features.hbs,
                         sizeof(n->features.hbs), req);
@@ -6717,6 +6756,11 @@ static uint16_t nvme_set_feature(NvmeCtrl *n, NvmeRequest *req)
 
     if (save && !(nvme_feature_cap[fid] & NVME_FEAT_CAP_SAVE)) {
         return NVME_FID_NOT_SAVEABLE | NVME_DNR;
+    }
+
+    if ((fid == NVME_NAND_INFO_LOW || fid == NVME_NAND_INFO_HIGH ||
+         fid == NVME_MSP_TYPE) && !n->params.is_apple_ans) {
+        return NVME_INVALID_FIELD | NVME_DNR;
     }
 
     if (!nvme_feature_support[fid]) {
@@ -7225,6 +7269,129 @@ out:
     return status;
 }
 
+static void nvme_create_ns_done(NvmeFormatAIOCB *iocb);
+
+static void nvme_create_ns_ns_cb(void *opaque, int ret)
+{
+    NvmeFormatAIOCB *iocb = opaque;
+    NvmeNamespace *ns = iocb->ns;
+    int bytes;
+    int zero_size = MIN(ns->size, 512 * KiB);
+
+    if (ret < 0) {
+        iocb->ret = ret;
+        goto done;
+    }
+
+    assert(ns);
+
+    if (iocb->offset < zero_size) {
+        bytes = MIN(BDRV_REQUEST_MAX_BYTES, zero_size - iocb->offset);
+
+        iocb->aiocb = blk_aio_pwrite_zeroes(ns->blkconf.blk, iocb->offset,
+                                            bytes, BDRV_REQ_MAY_UNMAP,
+                                            nvme_create_ns_ns_cb, iocb);
+
+        iocb->offset += bytes;
+        return;
+    }
+
+    ns->status = 0x0;
+    iocb->ns = NULL;
+    iocb->offset = 0;
+
+done:
+    iocb->aiocb = NULL;
+    nvme_create_ns_done(iocb);
+}
+
+static void nvme_create_ns_done(NvmeFormatAIOCB *iocb)
+{
+    if (iocb->ret < 0) {
+        goto done;
+    }
+
+    if (!iocb->ns) {
+        goto done;
+    }
+
+    iocb->ns->status = NVME_FORMAT_IN_PROGRESS;
+    nvme_create_ns_ns_cb(iocb, 0);
+    return;
+
+done:
+    iocb->common.cb(iocb->common.opaque, iocb->ret);
+
+    qemu_aio_unref(iocb);
+}
+
+static uint16_t nvme_create_ns(NvmeCtrl *n, NvmeRequest *req)
+{
+    NvmeFormatAIOCB *iocb;
+    NvmeCmd *cmd = &req->cmd;
+    uint32_t dw10 = le32_to_cpu(cmd->cdw10);
+    uint16_t status;
+    bool format = (dw10 == 0);
+    uint8_t buffer[4096] = { 0 };
+
+    nvme_h2c(n, buffer, sizeof(buffer), req);
+    if (!format) {
+        return NVME_SUCCESS;
+    }
+
+    /* TODO: Find the correct namespace to format */
+
+    iocb = qemu_aio_get(&nvme_format_aiocb_info, NULL, nvme_misc_cb, req);
+
+    iocb->req = req;
+    iocb->ret = 0;
+    iocb->ns = NULL;
+    iocb->nsid = 1;
+    iocb->broadcast = false;
+    iocb->offset = 0;
+
+    if (!nvme_nsid_valid(n, 1)) {
+        status = NVME_INVALID_NSID | NVME_DNR;
+        goto out;
+    }
+
+    iocb->ns = nvme_ns(n, 1);
+    if (!iocb->ns) {
+        status = NVME_INVALID_FIELD | NVME_DNR;
+        goto out;
+    }
+
+    req->aiocb = &iocb->common;
+    nvme_create_ns_done(iocb);
+
+    return NVME_NO_COMPLETE;
+
+out:
+    qemu_aio_unref(iocb);
+
+    return status;
+}
+
+static uint16_t nvme_tunnel(NvmeCtrl *n, NvmeRequest *req)
+{
+    return NVME_SUCCESS;
+}
+
+static uint16_t nvme_maybe_bfh_ofw(NvmeCtrl *n, NvmeRequest *req)
+{
+    return NVME_SUCCESS;
+}
+
+static uint16_t nvme_download_fw(NvmeCtrl *n, NvmeRequest *req)
+{
+    return NVME_SUCCESS;
+}
+
+static uint16_t nvme_activate_fw(NvmeCtrl *n, NvmeRequest *req)
+{
+    return NVME_SUCCESS;
+}
+
 static void nvme_get_virt_res_num(NvmeCtrl *n, uint8_t rt, int *num_total,
                                   int *num_prim, int *num_sec)
 {
@@ -7319,7 +7486,7 @@ static uint16_t nvme_assign_virt_res_to_sec(NvmeCtrl *n, NvmeRequest *req,
 
 static uint16_t nvme_virt_set_state(NvmeCtrl *n, uint16_t cntlid, bool online)
 {
-    PCIDevice *pci = PCI_DEVICE(n);
+    PCIDevice *pci = &n->parent_obj;
     NvmeCtrl *sn = NULL;
     NvmeSecCtrlEntry *sctrl;
     int vf_index;
@@ -7389,7 +7556,7 @@ static uint16_t nvme_virt_mngmt(NvmeCtrl *n, NvmeRequest *req)
 
 static uint16_t nvme_dbbuf_config(NvmeCtrl *n, const NvmeRequest *req)
 {
-    PCIDevice *pci = PCI_DEVICE(n);
+    PCIDevice *pci = &n->parent_obj;
     uint64_t dbs_addr = le64_to_cpu(req->cmd.dptr.prp1);
     uint64_t eis_addr = le64_to_cpu(req->cmd.dptr.prp2);
     int i;
@@ -7709,6 +7876,25 @@ static uint16_t nvme_admin_cmd(NvmeCtrl *n, NvmeRequest *req)
     trace_pci_nvme_admin_cmd(nvme_cid(req), nvme_sqid(req), req->cmd.opcode,
                              nvme_adm_opc_str(req->cmd.opcode));
 
+    if (n->params.is_apple_ans &&
+        NVME_CMD_FLAGS_PSDT(req->cmd.flags) == NVME_PSDT_PRP &&
+        !NVME_CMD_FLAGS_FUSE(req->cmd.flags)) {
+        switch (req->cmd.opcode) {
+        case NVME_ADM_CMD_CREATE_NS:
+            return nvme_create_ns(n, req);
+        case NVME_ADM_CMD_MAYBE_BFH_OFW:
+            return nvme_maybe_bfh_ofw(n, req);
+        case NVME_ADM_CMD_DOWNLOAD_FW:
+            return nvme_download_fw(n, req);
+        case NVME_ADM_CMD_ACTIVATE_FW:
+            return nvme_activate_fw(n, req);
+        case NVME_ADM_CMD_TUNNEL:
+            return nvme_tunnel(n, req);
+        default:
+            break;
+        }
+    }
+
     if (!(n->cse.acs[req->cmd.opcode] & NVME_CMD_EFF_CSUPP)) {
         trace_pci_nvme_err_invalid_admin_opc(req->cmd.opcode);
         return NVME_INVALID_OPCODE | NVME_DNR;
@@ -7771,13 +7957,13 @@ static void nvme_update_sq_eventidx(const NvmeSQueue *sq)
 {
     trace_pci_nvme_update_sq_eventidx(sq->sqid, sq->tail);
 
-    stl_le_pci_dma(PCI_DEVICE(sq->ctrl), sq->ei_addr, sq->tail,
+    stl_le_pci_dma(&sq->ctrl->parent_obj, sq->ei_addr, sq->tail,
                    MEMTXATTRS_UNSPECIFIED);
 }
 
 static void nvme_update_sq_tail(NvmeSQueue *sq)
 {
-    ldl_le_pci_dma(PCI_DEVICE(sq->ctrl), sq->db_addr, &sq->tail,
+    ldl_le_pci_dma(&sq->ctrl->parent_obj, sq->db_addr, &sq->tail,
                    MEMTXATTRS_UNSPECIFIED);
 
     trace_pci_nvme_update_sq_tail(sq->sqid, sq->tail);
@@ -7932,7 +8118,7 @@ static void nvme_process_sq(void *opaque)
         NvmeAtomic *atomic;
         bool cmd_is_atomic;
 
-        addr = sq->dma_addr + (sq->head << NVME_SQES);
+        addr = sq->dma_addr + (sq->head << sq->entry_count);
         if (nvme_addr_read(n, addr, (void *)&cmd, sizeof(cmd))) {
             trace_pci_nvme_err_addr_read(addr);
             trace_pci_nvme_err_cfs();
@@ -8004,7 +8190,7 @@ static void nvme_update_msixcap_ts(PCIDevice *pci_dev, uint32_t table_size)
 
 static void nvme_activate_virt_res(NvmeCtrl *n)
 {
-    PCIDevice *pci_dev = PCI_DEVICE(n);
+    PCIDevice *pci_dev = &n->parent_obj;
     NvmePriCtrlCap *cap = &n->pri_ctrl_cap;
     NvmeSecCtrlEntry *sctrl;
 
@@ -8027,7 +8213,7 @@ static void nvme_activate_virt_res(NvmeCtrl *n)
 
 static void nvme_ctrl_reset(NvmeCtrl *n, NvmeResetType rst)
 {
-    PCIDevice *pci_dev = PCI_DEVICE(n);
+    PCIDevice *pci_dev = &n->parent_obj;
     NvmeSecCtrlEntry *sctrl;
     NvmeNamespace *ns;
     int i;
@@ -8139,7 +8325,7 @@ static int nvme_start_ctrl(NvmeCtrl *n)
     uint32_t page_size = 1 << page_bits;
     NvmeSecCtrlEntry *sctrl = nvme_sctrl(n);
 
-    if (pci_is_vf(PCI_DEVICE(n)) && !sctrl->scs) {
+    if (pci_is_vf(&n->parent_obj) && !sctrl->scs) {
         trace_pci_nvme_err_startfail_virt_state(le16_to_cpu(sctrl->nvi),
                                                 le16_to_cpu(sctrl->nvq));
         return -1;
@@ -8190,7 +8376,7 @@ static int nvme_start_ctrl(NvmeCtrl *n)
     n->page_size = page_size;
     n->max_prp_ents = n->page_size / sizeof(uint64_t);
     nvme_init_cq(&n->admin_cq, n, acq, 0, 0, NVME_AQA_ACQS(aqa) + 1, 1);
-    nvme_init_sq(&n->admin_sq, n, asq, 0, 0, NVME_AQA_ASQS(aqa) + 1);
+    nvme_init_sq(&n->admin_sq, n, asq, 0, 0, NVME_AQA_ASQS(aqa) + 1, NVME_SQES);
 
     nvme_set_timestamp(n, 0ULL);
 
@@ -8237,7 +8423,7 @@ static void nvme_cmb_enable_regs(NvmeCtrl *n)
 static void nvme_write_bar(NvmeCtrl *n, hwaddr offset, uint64_t data,
                            unsigned size)
 {
-    PCIDevice *pci = PCI_DEVICE(n);
+    PCIDevice *pci = &n->parent_obj;
     uint64_t cap = ldq_le_p(&n->bar.cap);
     uint32_t cc = ldl_le_p(&n->bar.cc);
     uint32_t intms = ldl_le_p(&n->bar.intms);
@@ -8499,7 +8685,7 @@ static uint64_t nvme_mmio_read(void *opaque, hwaddr addr, unsigned size)
         return 0;
     }
 
-    if (pci_is_vf(PCI_DEVICE(n)) && !nvme_sctrl(n)->scs &&
+    if (pci_is_vf(&n->parent_obj) && !nvme_sctrl(n)->scs &&
         addr != NVME_REG_CSTS) {
         trace_pci_nvme_err_ignored_mmio_vf_offline(addr, size);
         return 0;
@@ -8520,7 +8706,7 @@ static uint64_t nvme_mmio_read(void *opaque, hwaddr addr, unsigned size)
 
 static void nvme_process_db(NvmeCtrl *n, hwaddr addr, int val)
 {
-    PCIDevice *pci = PCI_DEVICE(n);
+    PCIDevice *pci = &n->parent_obj;
     uint32_t qid;
 
     if (unlikely(addr & ((1 << 2) - 1))) {
@@ -8671,7 +8857,7 @@ static void nvme_mmio_write(void *opaque, hwaddr addr, uint64_t data,
 
     trace_pci_nvme_mmio_write(addr, data, size);
 
-    if (pci_is_vf(PCI_DEVICE(n)) && !nvme_sctrl(n)->scs &&
+    if (pci_is_vf(&n->parent_obj) && !nvme_sctrl(n)->scs &&
         addr != NVME_REG_CSTS) {
         trace_pci_nvme_err_ignored_mmio_vf_offline(addr, size);
         return;
@@ -9337,9 +9523,9 @@ static void nvme_init_ctrl(NvmeCtrl *n, PCIDevice *pci_dev)
     id->wctemp = cpu_to_le16(NVME_TEMPERATURE_WARNING);
     id->cctemp = cpu_to_le16(NVME_TEMPERATURE_CRITICAL);
 
-    id->sqes = (NVME_SQES << 4) | NVME_SQES;
+    id->sqes = n->params.is_apple_ans ? 0x77 : ((NVME_SQES << 4) | NVME_SQES);
     id->cqes = (NVME_CQES << 4) | NVME_CQES;
-    id->nn = cpu_to_le32(NVME_MAX_NAMESPACES);
+    id->nn = cpu_to_le32(n->params.is_apple_ans ? 16 : NVME_MAX_NAMESPACES);
     id->oncs = cpu_to_le16(NVME_ONCS_WRITE_ZEROES | NVME_ONCS_TIMESTAMP |
                            NVME_ONCS_FEATURES | NVME_ONCS_DSM |
                            NVME_ONCS_COMPARE | NVME_ONCS_COPY |
@@ -9758,6 +9944,7 @@ static const Property nvme_props[] = {
     DEFINE_PROP_UINT8("mdts", NvmeCtrl, params.mdts, 7),
     DEFINE_PROP_UINT8("vsl", NvmeCtrl, params.vsl, 7),
     DEFINE_PROP_BOOL("use-intel-id", NvmeCtrl, params.use_intel_id, false),
+    DEFINE_PROP_BOOL("is-apple-ans", NvmeCtrl, params.is_apple_ans, false),
     DEFINE_PROP_BOOL("legacy-cmb", NvmeCtrl, params.legacy_cmb, false),
     DEFINE_PROP_BOOL("ioeventfd", NvmeCtrl, params.ioeventfd, false),
     DEFINE_PROP_BOOL("dbcs", NvmeCtrl, params.dbcs, true),
@@ -9830,8 +10017,7 @@ static void nvme_set_smart_warning(Object *obj, Visitor *v, const char *name,
 
 static void nvme_pci_reset(DeviceState *qdev)
 {
-    PCIDevice *pci_dev = PCI_DEVICE(qdev);
-    NvmeCtrl *n = NVME(pci_dev);
+    NvmeCtrl *n = NVME(qdev);
 
     trace_pci_nvme_pci_reset();
     nvme_ctrl_reset(n, NVME_RESET_FUNCTION);

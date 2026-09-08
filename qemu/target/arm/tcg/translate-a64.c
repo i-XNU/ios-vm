@@ -11024,6 +11024,8 @@ static void aarch64_tr_init_disas_context(DisasContextBase *dcbase,
     dc->svl = (EX_TBFLAG_A64(tb_flags, SVL) + 1) * 16;
     dc->max_svl = arm_cpu->sme_max_vq * 16;
     dc->max_any_vl = MAX(dc->max_svl, arm_cpu->sve_max_vq * 16);
+    dc->gxf_active = arm_feature(env, ARM_FEATURE_GXF);
+    dc->guarded = dc->gxf_active && arm_is_guarded(env);
     dc->pauth_active = EX_TBFLAG_A64(tb_flags, PAUTH_ACTIVE);
     dc->bt = EX_TBFLAG_A64(tb_flags, BT);
     dc->btype = EX_TBFLAG_A64(tb_flags, BTYPE);
@@ -11108,6 +11110,59 @@ static void aarch64_tr_insn_start(DisasContextBase *dcbase, CPUState *cpu)
     }
     tcg_gen_insn_start(pc_arg, 0, 0);
     dc->insn_start_updated = false;
+}
+
+static bool disas_apple_insn(DisasContext *s, uint32_t insn)
+{
+    TCGv_i64 tcg_rd;
+    unsigned int opcode, rn, rd;
+    opcode = extract32(insn, 10, 6);
+    rn = extract32(insn, 5, 5);
+    rd = extract32(insn, 0, 5);
+
+    if (s->current_el == 0) {
+        return false;
+    }
+
+    switch (opcode) {
+    case 2: // WKdmC
+        tcg_rd = cpu_reg_sp(s, rd);
+        gen_helper_wkdmc(tcg_rd, tcg_env, tcg_rd, cpu_reg_sp(s, rn));
+        return true;
+    case 3: // WKdmD
+        tcg_rd = cpu_reg_sp(s, rd);
+        gen_helper_wkdmd(tcg_rd, tcg_env, tcg_rd, cpu_reg_sp(s, rn));
+        return true;
+    case 5:
+        if (!s->gxf_active) {
+            return false;
+        }
+        switch (rn) {
+            case 1: // GENTER
+                if (s->guarded) {
+                    qemu_log_mask(LOG_UNIMP, "%s: used GENTER while still guarded.\n", __func__);
+                    return false;
+                }
+                gen_a64_update_pc(s, 0);
+                gen_ss_advance(s);
+                gen_exception_insn(s, 4, EXCP_GENTER, syn_aa64_genter(rd));
+                return true;
+            case 0: // GEXIT
+                if (!s->guarded) {
+                    qemu_log_mask(LOG_UNIMP, "%s: used GEXIT while not guarded.\n", __func__);
+                    return false;
+                }
+                gen_helper_gexit(tcg_env);
+                s->base.is_jmp = DISAS_EXIT;
+                return true;
+            default:
+                break;
+        }
+        break;
+    default:
+        break;
+    }
+    return false;
 }
 
 static void aarch64_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
@@ -11199,7 +11254,8 @@ static void aarch64_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
 
     if (!disas_a64(s, insn) &&
         !disas_sme(s, insn) &&
-        !disas_sve(s, insn)) {
+        !disas_sve(s, insn) &&
+        !(s->gxf_active && (insn & 0x9e000000) == 0 && disas_apple_insn(s, insn))) {
         unallocated_encoding(s);
     }
 

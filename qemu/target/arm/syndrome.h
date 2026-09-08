@@ -73,6 +73,7 @@ enum arm_exception_class {
     EC_WATCHPOINT_SAME_EL     = 0x35,
     EC_AA32_BKPT              = 0x38,
     EC_VECTORCATCH            = 0x3a,
+    EC_AA64_APPLE             = 0x3f,
     EC_AA64_BKPT              = 0x3c,
 };
 
@@ -157,6 +158,13 @@ static inline uint32_t syn_aa64_smc(uint32_t imm16)
     res = FIELD_DP32(res, SYNDROME, IL, 1);
     res = FIELD_DP32(res, ISS_IMM16, IMM16, imm16);
     return res;
+}
+
+static inline uint32_t syn_aa64_genter(uint32_t imm16)
+{
+    uint32_t res = syn_set_ec(1U << 16, EC_AA64_APPLE);
+    res = FIELD_DP32(res, SYNDROME, IL, 1);
+    return FIELD_DP32(res, ISS_IMM16, IMM16, imm16);
 }
 
 static inline uint32_t syn_aa32_svc(uint32_t imm16, bool is_16bit)

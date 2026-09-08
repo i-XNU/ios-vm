@@ -125,3 +125,5 @@ elif cpu == 'riscv64'
 elif cpu == 's390x'
   util_ss.add(files('s390x_pci_mmio.c'))
 endif
+
+util_ss.add(files('crc16.c'))

@@ -23,7 +23,7 @@
 #include "hw/arm/apple-silicon/dt.h"
 #include "hw/pci-host/apcie.h"
 #include "hw/pci/pci.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 
 #define BASEBAND_GPIO_COREDUMP "baseband-gpio-coredump"
 #define BASEBAND_GPIO_RESET_DET_OUT "baseband-gpio-reset_det-out"

@@ -256,6 +256,9 @@ void arm_deliver_fault(ARMCPU *cpu, vaddr addr,
             syn = syn_insn_abort(same_el, fi->ea, fi->s1ptw, fsc);
         }
         exc = EXCP_PREFETCH_ABORT;
+        if (fi->type == ARMFault_GXF_Abort) {
+            exc = EXCP_GXF_ABORT;
+        }
     } else {
         bool gcs = regime_is_gcs(core_to_arm_mmu_idx(env, mmu_idx));
         syn = merge_syn_data_abort(env->exception.syndrome, fi, target_el,

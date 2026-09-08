@@ -19,11 +19,11 @@
  */
 
 #include "qemu/osdep.h"
-#include "block/aio.h"
+#include "qemu/aio.h"
 #include "hw/display/apple_displaypipe_v4.h"
-#include "hw/irq.h"
-#include "hw/qdev-properties.h"
-#include "hw/registerfields.h"
+#include "hw/core/irq.h"
+#include "hw/core/qdev-properties.h"
+#include "hw/core/registerfields.h"
 #include "migration/vmstate.h"
 #include "qemu/cutils.h"
 #include "qemu/log.h"
@@ -202,16 +202,16 @@ static const VMStateDescription vmstate_adp_v4 = {
 // clang-format off
 // pipe control
 REG32(CONTROL_INT_STATUS, 0x45818)
-    REG_FIELD(CONTROL_INT, MODE_CHANGED, 1, 1)
-    REG_FIELD(CONTROL_INT, UNDERRUN, 3, 1)
-    REG_FIELD(CONTROL_INT, OUTPUT_READY, 10, 1)
-    REG_FIELD(CONTROL_INT, SUB_FRAME_OVERFLOW, 11, 1)
-    REG_FIELD(CONTROL_INT, M3, 13, 1)
-    REG_FIELD(CONTROL_INT, PCC, 17, 1)
-    REG_FIELD(CONTROL_INT, CDFD, 19, 1)
-    REG_FIELD(CONTROL_INT, FRAME_PROCESSED, 20, 1)
-    REG_FIELD(CONTROL_INT, AXI_READ_ERR, 30, 1)
-    REG_FIELD(CONTROL_INT, AXI_WRITE_ERR, 31, 1)
+    FIELD(CONTROL_INT, MODE_CHANGED, 1, 1)
+    FIELD(CONTROL_INT, UNDERRUN, 3, 1)
+    FIELD(CONTROL_INT, OUTPUT_READY, 10, 1)
+    FIELD(CONTROL_INT, SUB_FRAME_OVERFLOW, 11, 1)
+    FIELD(CONTROL_INT, M3, 13, 1)
+    FIELD(CONTROL_INT, PCC, 17, 1)
+    FIELD(CONTROL_INT, CDFD, 19, 1)
+    FIELD(CONTROL_INT, FRAME_PROCESSED, 20, 1)
+    FIELD(CONTROL_INT, AXI_READ_ERR, 30, 1)
+    FIELD(CONTROL_INT, AXI_WRITE_ERR, 31, 1)
 REG32(CONTROL_INT_ENABLE, 0x4581C)
 
 // pipe config
@@ -223,10 +223,10 @@ REG32(CONTROL_FRAME_SIZE, 0x4603C)
 #define GP_BLOCK_BASE (0x50000)
 #define GP_BLOCK_SIZE (0x8000)
 REG32(GP_CONFIG_CONTROL, 0x4)
-    REG_FIELD(GP_CONFIG_CONTROL, RUN, 0, 1)
-    REG_FIELD(GP_CONFIG_CONTROL, USE_DMA, 18, 1)
-    REG_FIELD(GP_CONFIG_CONTROL, HDR, 24, 1)
-    REG_FIELD(GP_CONFIG_CONTROL, ENABLED, 31, 1)
+    FIELD(GP_CONFIG_CONTROL, RUN, 0, 1)
+    FIELD(GP_CONFIG_CONTROL, USE_DMA, 18, 1)
+    FIELD(GP_CONFIG_CONTROL, HDR, 24, 1)
+    FIELD(GP_CONFIG_CONTROL, ENABLED, 31, 1)
 REG32(GP_PIXEL_FORMAT, 0x1C)
 #define GP_PIXEL_FORMAT_BGRA ((BIT(4) << 22) | BIT(24) | (3 << 13))
 #define GP_PIXEL_FORMAT_ARGB ((BIT(4) << 22) | BIT(24))
@@ -643,7 +643,7 @@ static void adp_v4_invalidate(void *opaque)
 {
 }
 
-static void adp_v4_gfx_update(void *opaque)
+static bool adp_v4_gfx_update(void *opaque)
 {
     AppleDisplayPipeV4State *adp = opaque;
     DirtyBitmapSnapshot *snap;
@@ -663,17 +663,18 @@ static void adp_v4_gfx_update(void *opaque)
             ys = y;
         }
         if (!dirty && ys != -1U) {
-            dpy_gfx_update(adp->console, 0, ys, adp->width, y - ys);
+            qemu_console_update(adp->console, 0, ys, adp->width, y - ys);
             ys = -1U;
         }
     }
     if (ys != -1U) {
-        dpy_gfx_update(adp->console, 0, ys, adp->width, y - ys);
+        qemu_console_update(adp->console, 0, ys, adp->width, y - ys);
     }
     g_free(snap);
 
     qatomic_or(&adp->int_status, R_CONTROL_INT_OUTPUT_READY_MASK);
     adp_v4_update_irqs(adp);
+    return true;
 }
 
 static const GraphicHwOps adp_v4_ops = {
@@ -695,7 +696,7 @@ static void adp_v4_update_disp_image_ptr(AppleDisplayPipeV4State *adp)
                                      adp_v4_get_fb_ptr(adp),
                                      adp->width * sizeof(uint32_t));
 
-    dpy_gfx_replace_surface(adp->console,
+    qemu_console_set_surface(adp->console,
                             qemu_create_displaysurface_pixman(image));
     qemu_pixman_image_unref(image);
 }
@@ -720,7 +721,7 @@ static void adp_v4_draw_boot_splash(void *opaque)
                            0, 0, 0, ctx->dest_x, ctx->dest_y, ctx->dest_width,
                            ctx->dest_width);
 
-    dpy_gfx_update_full(ctx->adp->console);
+    qemu_console_update_full(ctx->adp->console);
 }
 
 static void adp_v4_draw_boot_splash_timer(void *opaque)
@@ -751,7 +752,7 @@ static void adp_v4_read_and_draw_boot_splash(AppleDisplayPipeV4State *adp)
 
     path = get_relocated_path(CONFIG_QEMU_ICONDIR
                               "/hicolor/512x512/apps/CKQEMUBootSplash@2x.png");
-    assert_nonnull(path);
+    g_assert_nonnull(path);
     fp = fopen(path, "rb");
     if (fp == NULL) {
         error_setg(&error_abort, "Missing emulator branding: %s.", path);
@@ -764,9 +765,9 @@ static void adp_v4_read_and_draw_boot_splash(AppleDisplayPipeV4State *adp)
     }
     g_free(path);
     png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
-    assert_nonnull(png_ptr);
+    g_assert_nonnull(png_ptr);
     info_ptr = png_create_info_struct(png_ptr);
-    assert_nonnull(info_ptr);
+    g_assert_nonnull(info_ptr);
     png_init_io(png_ptr, fp);
     png_set_sig_bytes(png_ptr, sizeof(sig));
 
@@ -853,7 +854,7 @@ static void adp_v4_realize(DeviceState *dev, Error **errp)
 {
     AppleDisplayPipeV4State *adp = APPLE_DISPLAY_PIPE_V4(dev);
 
-    adp->console = graphic_console_init(dev, 0, &adp_v4_ops, adp);
+    adp->console = qemu_graphic_console_create(dev, 0, &adp_v4_ops, adp);
 }
 
 static const Property adp_v4_props[] = {
@@ -896,9 +897,9 @@ static void adp_v4_gp_draw(ADPV4GenPipe *genpipe, AddressSpace *dma_as,
     pixman_format_code_t fmt;
     pixman_image_t *image;
 
-    if (REG_FIELD_EX32(genpipe->state.config_control, GP_CONFIG_CONTROL, RUN) ==
+    if (FIELD_EX32(genpipe->state.config_control, GP_CONFIG_CONTROL, RUN) ==
             0 ||
-        REG_FIELD_EX32(genpipe->state.config_control, GP_CONFIG_CONTROL,
+        FIELD_EX32(genpipe->state.config_control, GP_CONFIG_CONTROL,
                        ENABLED) == 0) {
         return;
     }
@@ -920,7 +921,7 @@ static void adp_v4_gp_draw(ADPV4GenPipe *genpipe, AddressSpace *dma_as,
                                0, 0, 0, genpipe->state.dest_width,
                                genpipe->state.dest_height);
 
-        dpy_gfx_update(console, 0, 0, genpipe->state.dest_width,
+        qemu_console_update(console, 0, 0, genpipe->state.dest_width,
                        genpipe->state.dest_height);
     }
 }
@@ -954,8 +955,8 @@ SysBusDevice *adp_v4_from_node(AppleDTNode *node, MemoryRegion *dma_mr)
     uint64_t *reg;
     int i;
 
-    assert_nonnull(node);
-    assert_nonnull(dma_mr);
+    g_assert_nonnull(node);
+    g_assert_nonnull(dma_mr);
 
     dev = qdev_new(TYPE_APPLE_DISPLAY_PIPE_V4);
     sbd = SYS_BUS_DEVICE(dev);
@@ -977,7 +978,7 @@ SysBusDevice *adp_v4_from_node(AppleDTNode *node, MemoryRegion *dma_mr)
     address_space_init(&adp->dma_as, adp->dma_mr, "disp0.dma");
 
     prop = apple_dt_get_prop(node, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
     reg = (uint64_t *)prop->data;
     memory_region_init_io(&adp->up_regs, OBJECT(sbd), &adp_v4_reg_ops, sbd,
                           "up.regs", reg[1]);

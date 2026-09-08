@@ -18,6 +18,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
 #include "hw/misc/apple-silicon/buttons.h"
 #include "hw/misc/apple-silicon/smc.h"
 #include "migration/vmstate.h"
@@ -39,10 +40,10 @@ struct AppleButtonsState {
 };
 
 static void apple_buttons_handle_event(DeviceState *dev, QemuConsole *src,
-                                       InputEvent *evt)
+                                       QemuInputEvent *evt)
 {
     AppleButtonsState *s = APPLE_BUTTONS(dev);
-    InputKeyEvent *key = evt->u.key.data;
+    QemuInputKeyEvent *key = &evt->key;
     int qcode;
     AppleSMCHIDButton button;
 
@@ -53,7 +54,7 @@ static void apple_buttons_handle_event(DeviceState *dev, QemuConsole *src,
 
     qemu_system_wakeup_request(QEMU_WAKEUP_REASON_OTHER, NULL);
 
-    qcode = qemu_input_key_value_to_qcode(key->key);
+    qcode = qemu_input_key_number_to_qcode(key->key);
 
     switch (qcode) {
     case Q_KEY_CODE_F1:

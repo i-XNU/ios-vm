@@ -20,9 +20,9 @@
 #define HW_USB_HCD_DWC2_H
 
 #include "qemu/timer.h"
-#include "hw/irq.h"
-#include "hw/sysbus.h"
-#include "hw/usb.h"
+#include "hw/core/irq.h"
+#include "hw/core/sysbus.h"
+#include "hw/usb/usb.h"
 #include "system/dma.h"
 #include "qom/object.h"
 
@@ -240,7 +240,7 @@ struct DWC2Class {
 #define TYPE_DWC2_USB_DEVICE   "dwc2-usb-device"
 OBJECT_DECLARE_TYPE(DWC2DeviceState, USBDeviceClass, DWC2_USB_DEVICE)
 
-#define TYPE_DWC2_USB   "dwc2-usb"
+#define TYPE_DWC2_USB   "inferno-dwc2-usb"
 OBJECT_DECLARE_TYPE(DWC2State, DWC2Class, DWC2_USB)
 
 #endif

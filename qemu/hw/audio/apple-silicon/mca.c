@@ -18,7 +18,8 @@
  */
 
 #include "qemu/osdep.h"
-#include "audio/audio.h"
+#include "qemu/bswap.h"
+#include "qemu/audio.h"
 #include "hw/audio/apple-silicon/mca.h"
 #include "qemu/error-report.h"
 #include "qemu/fifo32.h"
@@ -150,7 +151,7 @@ struct AppleMCAState {
     uint32_t *mclk_clusters;
     AppleSIODMAEndpoint *tx_ep;
     AppleSIODMAEndpoint *rx_ep;
-    QEMUSoundCard card;
+    AudioBackend *audio_be;
     SWVoiceOut *voice;
     uint8_t buf[32768];
 };
@@ -204,8 +205,8 @@ static void apple_mca_sio_reg_write(void *opaque, hwaddr addr, uint64_t data,
     case TXB_REG_BASE + REG_SIO_UNIT_CTL:
         if (index == 5) {
             const bool active = data & SIO_UNIT_CTL_ENABLE;
-            AUD_set_active_out(s->voice, active);
-            AUD_set_volume_out(s->voice, !active, 255, 255);
+            audio_be_set_active_out(s->audio_be, s->voice, active);
+            audio_be_set_volume_out_lr(s->audio_be, s->voice, !active, 255, 255);
         }
         s->sio_clusters[index].txb_control = data;
         break;
@@ -391,7 +392,7 @@ static void apple_mca_out_callback(void *opaque, int avail)
         }
 
         uint32_t written = apple_sio_dma_write(s->rx_ep, temp, pulled);
-        written = AUD_write(s->voice, temp, written);
+        written = audio_be_write(s->audio_be, s->voice, temp, written);
 
         to_play -= written;
         if (written < pulled) {
@@ -451,13 +452,12 @@ SysBusDevice *apple_mca_create(AppleDTNode *node, AppleSIODMAEndpoint *tx_ep,
     s->tx_ep = tx_ep;
     s->rx_ep = rx_ep;
 
-    if (AUD_register_card("mca", &s->card, NULL)) {
+    if (audio_be_check(&s->audio_be, NULL)) {
         audsettings settings = { 0 };
         settings.fmt = AUDIO_FORMAT_S16;
         settings.freq = 44100;
         settings.nchannels = 2;
-        settings.endianness = 0; // LE
-        s->voice = AUD_open_out(&s->card, s->voice, "mca.out", s,
+        s->voice = audio_be_open_out(s->audio_be, s->voice, "mca.out", s,
                                 apple_mca_out_callback, &settings);
         if (s->voice == NULL) {
             error_report("Failed to create voice for Multi-Channel Audio");

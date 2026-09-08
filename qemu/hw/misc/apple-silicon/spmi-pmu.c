@@ -1,8 +1,9 @@
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/irq.h"
+#include "hw/core/irq.h"
 #include "hw/misc/apple-silicon/spmi-pmu.h"
-#include "hw/registerfields.h"
+#include "hw/core/registerfields.h"
 #include "hw/spmi/spmi.h"
 #include "migration/vmstate.h"
 #include "qapi/error.h"
@@ -18,9 +19,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(AppleSPMIPMUState, APPLE_SPMI_PMU)
 
 REG8(LEG_SCRPAD_OFFSET_SECS, 4)
 REG8(LEG_SCRPAD_OFFSET_TICKS, 21)
-REG_FIELD(RTC_CONTROL, MONITOR, 0, 1)
-REG_FIELD(RTC_CONTROL, ALARM_EN, 6, 1)
-REG_FIELD(RTC_EVENT, ALARM, 0, 1)
+FIELD(RTC_CONTROL, MONITOR, 0, 1)
+FIELD(RTC_CONTROL, ALARM_EN, 6, 1)
+FIELD(RTC_EVENT, ALARM, 0, 1)
 
 struct AppleSPMIPMUState {
     /*< private >*/
@@ -195,7 +196,7 @@ DeviceState *apple_spmi_pmu_from_node(AppleDTNode *node)
     pmu = APPLE_SPMI_PMU(dev);
 
     prop = apple_dt_get_prop(node, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
     spmi_set_slave_sid(SPMI_SLAVE(dev), *(uint32_t *)prop->data);
 
     pmu->reg_rtc = apple_dt_get_prop_u32(node, "info-rtc", &error_fatal);

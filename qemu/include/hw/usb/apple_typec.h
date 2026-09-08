@@ -22,9 +22,9 @@
 #define HW_USB_APPLE_TYPEC_H
 
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/sysbus.h"
-#include "hw/usb/hcd-dwc2.h"
-#include "hw/usb/hcd-dwc3.h"
+#include "hw/core/sysbus.h"
+#include "hw/usb/hcd-dwc2-inferno.h"
+#include "hw/usb/hcd-dwc3-inferno.h"
 #include "qom/object.h"
 
 #define TYPE_APPLE_TYPEC "apple-typec"

@@ -21,7 +21,7 @@
 #define HW_GPIO_APPLE_GPIO_H
 
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 #include "qom/object.h"
 
 #define TYPE_APPLE_GPIO "apple-gpio"

@@ -22,7 +22,7 @@
 #define HW_INTC_APPLE_AIC_H
 
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 #include "qom/object.h"
 
 #define TYPE_APPLE_AIC "apple-aic"

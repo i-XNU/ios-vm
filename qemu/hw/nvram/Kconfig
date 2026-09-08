@@ -34,3 +34,9 @@ config XLNX_EFUSE_ZYNQMP
 config XLNX_BBRAM
     bool
     select XLNX_EFUSE_CRC
+
+config APPLE_NVRAM
+    bool
+    select CHRP_NVRAM
+    depends on APPLE_SOC
+    depends on NVME_PCI

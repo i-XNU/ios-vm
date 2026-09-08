@@ -91,3 +91,7 @@ endif
 system_ss.add(when: ['CONFIG_USB', 'CONFIG_XEN_BUS', libusb], if_true: files('xen-usb.c'))
 
 modules += { 'hw-usb': hw_usb_modules }
+
+system_ss.add(when: 'CONFIG_APPLE_OTG', if_true: files('apple_otg.c', 'hcd-dwc2-inferno.c'))
+system_ss.add(when: 'CONFIG_APPLE_TYPEC', if_true: files('apple_typec.c', 'hcd-dwc3-inferno.c'))
+system_ss.add(when: 'CONFIG_USB_TCP', if_true: files('tcp-usb.c', 'dev-tcp-remote.c', 'hcd-tcp.c'))

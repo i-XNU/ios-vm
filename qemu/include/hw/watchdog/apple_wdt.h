@@ -22,7 +22,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 
 SysBusDevice *apple_wdt_from_node(AppleDTNode *node);
 

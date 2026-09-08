@@ -195,6 +195,7 @@ typedef struct NvmeNamespaceParams {
     bool      detached;
     bool      shared;
     uint32_t  nsid;
+    uint32_t  nstype;
     QemuUUID  uuid;
     NvmeNGUID nguid;
     uint64_t  eui64;
@@ -488,6 +489,11 @@ static inline const char *nvme_adm_opc_str(uint8_t opc)
     case NVME_ADM_CMD_FORMAT_NVM:       return "NVME_ADM_CMD_FORMAT_NVM";
     case NVME_ADM_CMD_SECURITY_SEND:    return "NVME_ADM_CMD_SECURITY_SEND";
     case NVME_ADM_CMD_SECURITY_RECV:    return "NVME_ADM_CMD_SECURITY_RECV";
+    case NVME_ADM_CMD_TUNNEL: return "NVME_ADM_CMD_TUNNEL";
+    case NVME_ADM_CMD_CREATE_NS: return "NVME_ADM_CMD_CREATE_NS";
+    case NVME_ADM_CMD_MAYBE_BFH_OFW: return "NVME_ADM_CMD_MAYBE_BFH_OFW";
+    case NVME_ADM_CMD_DOWNLOAD_FW: return "NVME_ADM_CMD_DOWNLOAD_FW";
+    case NVME_ADM_CMD_ACTIVATE_FW: return "NVME_ADM_CMD_ACTIVATE_FW";
     default:                            return "NVME_ADM_CMD_UNKNOWN";
     }
 }
@@ -506,6 +512,7 @@ static inline const char *nvme_io_opc_str(uint8_t opc)
     case NVME_CMD_ZONE_MGMT_SEND:   return "NVME_ZONED_CMD_MGMT_SEND";
     case NVME_CMD_ZONE_MGMT_RECV:   return "NVME_ZONED_CMD_MGMT_RECV";
     case NVME_CMD_ZONE_APPEND:      return "NVME_ZONED_CMD_ZONE_APPEND";
+    case NVME_CMD_REPRIORITIZE:     return "NVME_CMD_REPRIORITIZE";
     default:                        return "NVME_NVM_CMD_UNKNOWN";
     }
 }
@@ -514,6 +521,7 @@ typedef struct NvmeSQueue {
     struct NvmeCtrl *ctrl;
     uint16_t    sqid;
     uint16_t    cqid;
+    uint32_t    entry_count;
     uint32_t    head;
     uint32_t    tail;
     uint32_t    size;
@@ -566,6 +574,7 @@ typedef struct NvmeParams {
     uint8_t  mdts;
     uint8_t  vsl;
     bool     use_intel_id;
+    bool     is_apple_ans;
     uint8_t  zasl;
     bool     auto_transition_zones;
     bool     legacy_cmb;

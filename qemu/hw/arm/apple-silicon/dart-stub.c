@@ -18,7 +18,7 @@
  */
 
 #include "qemu/osdep.h"
-#include "monitor/hmp-target.h"
+#include "monitor/hmp.h"
 #include "monitor/monitor.h"
 
 void hmp_info_dart(Monitor *mon, const QDict *qdict)

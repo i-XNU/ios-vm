@@ -4,7 +4,7 @@
 #include "qemu/osdep.h"
 #include "hw/arm/apple-silicon/dt.h"
 #include "hw/misc/apple-silicon/a7iop/base.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 
 #define TYPE_APPLE_SIO "apple-sio"
 OBJECT_DECLARE_TYPE(AppleSIOState, AppleSIOClass, APPLE_SIO)

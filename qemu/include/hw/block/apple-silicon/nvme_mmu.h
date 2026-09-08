@@ -26,7 +26,7 @@
 #include "hw/pci/pci_bus.h"
 // #include "hw/pci/pci_device.h"
 #include "hw/pci/pcie_host.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 
 #define TYPE_APPLE_NVME_MMU "apple-nvme-mmu"
 OBJECT_DECLARE_SIMPLE_TYPE(AppleNVMeMMUState, APPLE_NVME_MMU)

@@ -21,7 +21,7 @@
 #define HW_USB_DEV_TCP_REMOTE_H
 
 #include "qemu/osdep.h"
-#include "hw/usb.h"
+#include "hw/usb/usb.h"
 #include "hw/usb/tcp-usb.h"
 
 typedef struct USBTCPInflightPacket {

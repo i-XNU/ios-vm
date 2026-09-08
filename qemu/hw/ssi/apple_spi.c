@@ -19,9 +19,10 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
 #include "hw/arm/apple-silicon/dt.h"
 #include "hw/dma/apple_sio.h"
-#include "hw/irq.h"
+#include "hw/core/irq.h"
 #include "hw/ssi/apple_spi.h"
 #include "hw/ssi/ssi.h"
 #include "migration/vmstate.h"
@@ -113,7 +114,7 @@ static uint32_t apple_spi_word_size(AppleSPIState *spi)
     default:
         break;
     }
-    assert_not_reached();
+    g_assert_not_reached();
 }
 
 static void apple_spi_update_xfer_tx(AppleSPIState *spi)
@@ -168,7 +169,7 @@ static void apple_spi_update_xfer_tx(AppleSPIState *spi)
         }
         break;
     default:
-        assert_not_reached();
+        g_assert_not_reached();
     }
 
     g_free(buffer);
@@ -211,7 +212,7 @@ static void apple_spi_flush_rx(AppleSPIState *spi)
         }
         break;
     default:
-        assert_not_reached();
+        g_assert_not_reached();
     }
 
     apple_sio_dma_write(spi->rx_chan, buffer, dma_len);
@@ -407,7 +408,7 @@ static void apple_spi_reg_write(void *opaque, hwaddr addr, uint64_t data,
             fifo32_push(&spi->tx_fifo, value);
             break;
         default:
-            assert_not_reached();
+            g_assert_not_reached();
         }
 
         run = true;

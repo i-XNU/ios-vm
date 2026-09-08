@@ -18,7 +18,7 @@
  */
 
 #include "qemu/osdep.h"
-#include "hw/irq.h"
+#include "hw/core/irq.h"
 #include "hw/watchdog/apple_wdt.h"
 #include "migration/vmstate.h"
 #include "qemu/bitops.h"
@@ -278,7 +278,7 @@ SysBusDevice *apple_wdt_from_node(AppleDTNode *node)
     apple_dt_set_prop_u32(node, "wdt-version", 1);
 
     prop = apple_dt_get_prop(node, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
 
     reg = (uint64_t *)prop->data;
 

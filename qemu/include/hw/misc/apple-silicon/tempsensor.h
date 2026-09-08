@@ -22,7 +22,7 @@
 
 #include "qemu/osdep.h"
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/sysbus.h"
+#include "hw/core/sysbus.h"
 
 #define TYPE_APPLE_TEMP_SENSOR "apple-temp-sensor"
 OBJECT_DECLARE_SIMPLE_TYPE(AppleTempSensorState, APPLE_TEMP_SENSOR);

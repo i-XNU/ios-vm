@@ -626,6 +626,7 @@ enum NvmeAdminCommands {
     NVME_ADM_CMD_ASYNC_EV_REQ   = 0x0c,
     NVME_ADM_CMD_ACTIVATE_FW    = 0x10,
     NVME_ADM_CMD_DOWNLOAD_FW    = 0x11,
+    NVME_ADM_CMD_TUNNEL         = 0xd8,
     NVME_ADM_CMD_NS_ATTACHMENT  = 0x15,
     NVME_ADM_CMD_DIRECTIVE_SEND = 0x19,
     NVME_ADM_CMD_VIRT_MNGMT     = 0x1c,
@@ -634,6 +635,8 @@ enum NvmeAdminCommands {
     NVME_ADM_CMD_FORMAT_NVM     = 0x80,
     NVME_ADM_CMD_SECURITY_SEND  = 0x81,
     NVME_ADM_CMD_SECURITY_RECV  = 0x82,
+    NVME_ADM_CMD_CREATE_NS      = 0xc6,
+    NVME_ADM_CMD_MAYBE_BFH_OFW  = 0xd1,
 };
 
 enum NvmeIoCommands {
@@ -651,6 +654,7 @@ enum NvmeIoCommands {
     NVME_CMD_ZONE_MGMT_SEND     = 0x79,
     NVME_CMD_ZONE_MGMT_RECV     = 0x7a,
     NVME_CMD_ZONE_APPEND        = 0x7d,
+    NVME_CMD_REPRIORITIZE       = 0x81,
 };
 
 typedef struct QEMU_PACKED NvmeDeleteQ {
@@ -1218,7 +1222,19 @@ typedef struct QEMU_PACKED NvmeIdCtrl {
     uint8_t     subnqn[256];
     uint8_t     rsvd1024[1024];
     NvmePSD     psd[32];
-    uint8_t     vs[1024];
+    uint8_t     rsvd3072_0[0x1c];
+    uint8_t     chip_id;
+    uint8_t     chip_revision;
+    uint16_t    id_standard_low;
+    uint8_t     id_standard_high;
+    uint8_t     ftl_rev_major;
+    uint8_t     ftl_rev_minor;
+    uint8_t     dm_version;
+    uint8_t     rsvd3072_1[0xdc];
+    uint64_t    id_advanced;
+    uint8_t     rsvd3072_2[0xfe];
+    uint16_t	capacity;
+    uint8_t		vs[504];
 } NvmeIdCtrl;
 
 typedef struct NvmeIdCtrlZoned {
@@ -1370,6 +1386,9 @@ enum NvmeFeatureIds {
     NVME_FDP_MODE                   = 0x1d,
     NVME_FDP_EVENTS                 = 0x1e,
     NVME_SOFTWARE_PROGRESS_MARKER   = 0x80,
+    NVME_NAND_INFO_LOW              = 0xc0,
+    NVME_NAND_INFO_HIGH             = 0xc1,
+    NVME_MSP_TYPE                   = 0xc2,
     NVME_FID_MAX                    = 0x100,
 };
 
@@ -1470,7 +1489,13 @@ typedef struct QEMU_PACKED NvmeIdNs {
     uint8_t     nguid[16];
     uint64_t    eui64;
     NvmeLBAF    lbaf[NVME_MAX_NLBAF];
-    uint8_t     vs[3712];
+    union {
+        uint8_t vs[3712];
+        struct {
+            uint32_t nstype;
+            uint8_t rsvd388[3708];
+        };
+    };
 } NvmeIdNs;
 
 #define NVME_ID_NS_NVM_ELBAF_PIF(elbaf) (((elbaf) >> 7) & 0x3)

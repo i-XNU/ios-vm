@@ -21,7 +21,7 @@
 #include "qemu/osdep.h"
 #include "hw/arm/apple-silicon/dt.h"
 #include "hw/intc/apple_aic.h"
-#include "hw/irq.h"
+#include "hw/core/irq.h"
 #include "hw/pci/msi.h"
 #include "migration/vmstate.h"
 #include "qemu/bitops.h"
@@ -522,7 +522,7 @@ static void apple_aic_realize(DeviceState *dev, struct Error **errp)
 
     qdev_init_gpio_in(dev, apple_aic_set_irq, s->numIRQ);
 
-    assert_cmpuint(s->numCPU, !=, 0);
+    g_assert_cmpuint(s->numCPU, !=, 0);
 
     s->eir_mask = g_new0(uint32_t, s->numEIR);
     s->eir_dest = g_new0(uint32_t, s->numIRQ);
@@ -554,18 +554,18 @@ SysBusDevice *apple_aic_create(uint32_t numCPU, AppleDTNode *node,
     s->phandle = apple_dt_get_prop_u32(node, "AAPL,phandle", &error_fatal);
 
     prop = apple_dt_get_prop(node, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
     reg = (hwaddr *)prop->data;
     s->base_size = reg[1];
 
     prop = apple_dt_get_prop(node, "ipid-mask");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
     s->numEIR = prop->len / 4;
     s->numIRQ = s->numEIR * 32;
     s->numCPU = numCPU;
 
-    s->time_base = apple_dt_get_prop_u64(timebase_node, "reg", &error_warn) -
-                   apple_dt_get_prop_u64(node, "reg", &error_warn);
+    s->time_base = apple_dt_get_prop_u64(timebase_node, "reg", &error_fatal) -
+                   apple_dt_get_prop_u64(node, "reg", &error_fatal);
 
     apple_dt_set_prop_u32(node, "#main-cpus", numCPU);
     apple_dt_set_prop_u32(node, "#shared-timestamps", 0);

@@ -1,5 +1,6 @@
 #include "qemu/osdep.h"
-#include "hw/irq.h"
+#include "qemu/bswap.h"
+#include "hw/core/irq.h"
 #include "hw/misc/apple-silicon/spmi-baseband.h"
 #include "migration/vmstate.h"
 #include "qemu/module.h"
@@ -88,7 +89,7 @@ DeviceState *apple_spmi_baseband_create(AppleDTNode *node)
     AppleDTProp *prop;
 
     prop = apple_dt_get_prop(node, "reg");
-    assert_nonnull(prop);
+    g_assert_nonnull(prop);
     spmi_set_slave_sid(SPMI_SLAVE(dev), *(uint32_t *)prop->data);
 
     qdev_init_gpio_out(dev, &p->irq, 1);

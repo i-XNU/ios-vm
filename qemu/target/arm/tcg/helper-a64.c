@@ -18,6 +18,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "WKdm.h"
 #include "qemu/units.h"
 #include "cpu.h"
 #include "gdbstub/helpers.h"
@@ -1774,4 +1775,132 @@ void HELPER(guarded_page_br)(CPUARMState *env, vaddr pc)
      * What remains for choosing BTYPE is checking for a guarded page.
      */
     env->btype = is_guarded_page(env, pc, GETPC()) ? 3 : 1;
+}
+
+void HELPER(gexit)(CPUARMState *env)
+{
+    int cur_el = arm_current_el(env);
+    uint32_t spsr = env->gxf.spsr_gl[cur_el];
+
+    aarch64_save_sp(env, cur_el);
+
+    if (arm_generate_debug_exceptions(env)) {
+        spsr &= ~PSTATE_SS;
+    }
+
+    spsr &= aarch64_pstate_valid_mask(&env_archcpu(env)->isar);
+    pstate_write(env, spsr);
+
+    if (!arm_singlestep_active(env)) {
+        env->pstate &= ~PSTATE_SS;
+    }
+
+    env->gxf.gxf_status_el[cur_el] &= ~1;
+    aarch64_restore_sp(env, cur_el);
+    env->pc = env->gxf.elr_gl[cur_el];
+    helper_rebuild_hflags_a64(env, cur_el);
+    qemu_log_mask(CPU_LOG_INT, "Guarded execution exit from AArch64 GL%d to "
+                      "AArch64 EL%d PC 0x%" PRIx64 "\n",
+                      cur_el, cur_el, env->pc);
+    return;
+}
+
+static void *get_page_read(CPUARMState *env, uint64_t vaddr_in, int mmu_idx)
+{
+    uint64_t vaddr = vaddr_in & TARGET_PAGE_MASK;
+
+    void *mem = tlb_vaddr_to_host(env, vaddr, MMU_DATA_LOAD, mmu_idx);
+    if (unlikely(!mem)) {
+        uintptr_t ra = GETPC();
+
+        /*
+         * Trap if accessing an invalid page.
+         */
+        (void) probe_read(env, vaddr_in, 1, mmu_idx, ra);
+        mem = probe_read(env, vaddr, TARGET_PAGE_SIZE, mmu_idx, ra);
+    }
+
+    return mem;
+}
+
+static void *get_page_write(CPUARMState *env, uint64_t vaddr_in, int mmu_idx)
+{
+    uint64_t vaddr = vaddr_in & TARGET_PAGE_MASK;
+
+    void *mem = tlb_vaddr_to_host(env, vaddr, MMU_DATA_STORE, mmu_idx);
+    if (unlikely(!mem)) {
+        uintptr_t ra = GETPC();
+
+        /*
+         * Trap if accessing an invalid page.
+         */
+        (void) probe_write(env, vaddr_in, 1, mmu_idx, ra);
+        mem = probe_write(env, vaddr, TARGET_PAGE_SIZE, mmu_idx, ra);
+    }
+
+    return mem;
+}
+
+uint64_t HELPER(wkdmc)(CPUARMState *env, uint64_t vaddr_in, uint64_t vaddr_out)
+{
+    int mmu_idx;
+    char *in_mem;
+    char *out_mem;
+    int out_offset;
+    int csize;
+
+    if (TARGET_PAGE_BITS < 10 || TARGET_PAGE_BITS > 14) {
+        return -1;
+    }
+
+    mmu_idx = arm_env_mmu_index(env);
+    vaddr_in &= TARGET_PAGE_MASK;
+    vaddr_out &= ~0x3f;
+    in_mem = get_page_read(env, vaddr_in, mmu_idx);
+    out_mem = get_page_write(env, vaddr_out, mmu_idx);
+    out_offset = vaddr_out - (vaddr_out & TARGET_PAGE_MASK);
+    csize = TARGET_PAGE_SIZE - out_offset;
+
+    if (in_mem == NULL || out_mem == NULL) {
+        return -1;
+    }
+
+    int n = WKdm_compress(in_mem, out_mem + out_offset, csize);
+    if (n <= 0) {
+        return n;
+    }
+    if (n > csize) {
+        return -1;
+    }
+    return n >> 6;
+}
+
+uint64_t HELPER(wkdmd)(CPUARMState *env, uint64_t vaddr_in, uint64_t vaddr_out)
+{
+    int mmu_idx;
+    uint8_t *in_mem, *out_mem;
+    int in_offset;
+    int csize;
+
+    if (TARGET_PAGE_BITS < 10 || TARGET_PAGE_BITS > 14) {
+        return 0x3000;
+    }
+
+    mmu_idx = arm_env_mmu_index(env);
+    vaddr_out &= TARGET_PAGE_MASK;
+    vaddr_in &= ~0x3f;
+    in_mem = get_page_read(env, vaddr_in, mmu_idx);
+    out_mem = get_page_write(env, vaddr_out, mmu_idx);
+    in_offset = vaddr_in - (vaddr_in & TARGET_PAGE_MASK);
+    csize = TARGET_PAGE_SIZE - in_offset;
+
+    if (in_mem == NULL || out_mem == NULL) {
+        return 0x3000;
+    }
+
+    if (WKdm_decompress(in_mem + in_offset, out_mem, csize)) {
+        return 0;
+    }
+
+    return 0x3000;
 }

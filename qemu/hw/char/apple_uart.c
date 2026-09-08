@@ -20,8 +20,8 @@
 #include "qemu/osdep.h"
 #include "chardev/char-fe.h"
 #include "chardev/char-serial.h"
-#include "hw/qdev-core.h"
-#include "hw/sysbus.h"
+#include "hw/core/qdev.h"
+#include "hw/core/sysbus.h"
 #include "migration/vmstate.h"
 #include "qapi/error.h"
 #include "qemu/fifo8.h"
@@ -30,9 +30,9 @@
 #include "qemu/timer.h"
 
 #include "hw/char/apple_uart.h"
-#include "hw/irq.h"
-#include "hw/qdev-properties-system.h"
-#include "hw/qdev-properties.h"
+#include "hw/core/irq.h"
+#include "hw/core/qdev-properties-system.h"
+#include "hw/core/qdev-properties.h"
 
 #include "qom/object.h"
 #include "trace.h"
@@ -156,7 +156,7 @@ struct AppleUartState {
     QEMUTimer *fifo_timeout_timer;
     uint64_t wordtime; /* word time in ns */
 
-    CharBackend chr;
+    CharFrontend chr;
     qemu_irq irq;
     qemu_irq dmairq;
 

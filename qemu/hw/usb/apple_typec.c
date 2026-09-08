@@ -19,7 +19,7 @@
  */
 
 #include "qemu/osdep.h"
-#include "hw/qdev-properties.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/usb/apple_typec.h"
 #include "hw/usb/hcd-tcp.h"
 #include "migration/vmstate.h"
@@ -43,11 +43,11 @@ static void apple_typec_realize(DeviceState *dev, Error **errp)
                                           OBJECT(&s->dma_container_mr));
 
     obj = object_property_get_link(OBJECT(dev), "dma-xhci", errp);
-    assert_nonnull(obj);
+    g_assert_nonnull(obj);
     object_property_add_const_link(OBJECT(&s->dwc3), "dma-xhci", obj);
 
     obj = object_property_get_link(OBJECT(dev), "dma-otg", errp);
-    assert_nonnull(obj);
+    g_assert_nonnull(obj);
     object_property_add_const_link(OBJECT(&s->dwc2), "dma-mr", obj);
 
     sysbus_realize(SYS_BUS_DEVICE(&s->dwc2), errp);

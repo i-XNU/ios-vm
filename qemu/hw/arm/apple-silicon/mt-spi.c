@@ -19,10 +19,11 @@
  */
 
 #include "qemu/osdep.h"
-#include "block/aio.h"
+#include "qemu/bswap.h"
+#include "qemu/aio.h"
 #include "hw/arm/apple-silicon/mt-spi.h"
-#include "hw/irq.h"
-#include "hw/qdev-properties.h"
+#include "hw/core/irq.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/ssi/ssi.h"
 #include "migration/vmstate.h"
 #include "qemu/crc16.h"
@@ -96,6 +97,9 @@ struct AppleMTSPIState {
     uint64_t prev_ts;
     int32_t btn_state;
     int32_t prev_btn_state;
+    int input_x;
+    int input_y;
+    bool input_left_down;
     uint32_t display_width;
     uint32_t display_height;
 };
@@ -234,7 +238,7 @@ static inline void apple_mt_spi_buf_ensure_capacity(AppleMTSPIBuffer *buf,
 static inline void apple_mt_spi_buf_set_capacity(AppleMTSPIBuffer *buf,
                                                  size_t capacity)
 {
-    assert_cmphex(capacity, >=, buf->capacity);
+    g_assert_cmphex(capacity, >=, buf->capacity);
     buf->capacity = capacity;
     buf->data = g_realloc(buf->data, buf->capacity);
 }
@@ -242,7 +246,7 @@ static inline void apple_mt_spi_buf_set_capacity(AppleMTSPIBuffer *buf,
 static inline void apple_mt_spi_buf_set_len(AppleMTSPIBuffer *buf, uint8_t val,
                                             size_t len)
 {
-    assert_cmphex(len, >=, buf->len);
+    g_assert_cmphex(len, >=, buf->len);
     apple_mt_spi_buf_ensure_capacity(buf, len - buf->len);
     memset(buf->data + buf->len, val, len - buf->len);
     buf->len = len;
@@ -255,7 +259,7 @@ static inline bool apple_mt_spi_buf_is_empty(const AppleMTSPIBuffer *buf)
 
 static inline size_t apple_mt_spi_buf_get_pos(const AppleMTSPIBuffer *buf)
 {
-    assert_false(apple_mt_spi_buf_is_empty(buf));
+    g_assert_false(apple_mt_spi_buf_is_empty(buf));
     return buf->len - 1;
 }
 
@@ -300,7 +304,7 @@ static inline void apple_mt_spi_buf_push_dword(AppleMTSPIBuffer *buf,
 
 static inline void apple_mt_spi_buf_push_crc16(AppleMTSPIBuffer *buf)
 {
-    assert_false(apple_mt_spi_buf_is_empty(buf));
+    g_assert_false(apple_mt_spi_buf_is_empty(buf));
     apple_mt_spi_buf_push_word(buf, crc16(0, buf->data, buf->len));
 }
 
@@ -323,8 +327,8 @@ static inline uint8_t apple_mt_spi_buf_pop(AppleMTSPIBuffer *buf)
         return 0;
     }
 
-    assert_nonnull(buf->data);
-    assert_cmphex(buf->len, >, buf->read_pos);
+    g_assert_nonnull(buf->data);
+    g_assert_cmphex(buf->len, >, buf->read_pos);
 
     ret = buf->data[buf->read_pos];
 
@@ -341,24 +345,24 @@ static inline uint8_t apple_mt_spi_buf_pop(AppleMTSPIBuffer *buf)
 static inline uint8_t apple_mt_spi_buf_read_byte(const AppleMTSPIBuffer *buf,
                                                  size_t off)
 {
-    assert_nonnull(buf->data);
-    assert_cmphex(off, <, buf->len);
+    g_assert_nonnull(buf->data);
+    g_assert_cmphex(off, <, buf->len);
     return buf->data[off];
 }
 
 static inline uint16_t apple_mt_spi_buf_read_word(const AppleMTSPIBuffer *buf,
                                                   size_t off)
 {
-    assert_nonnull(buf->data);
-    assert_cmphex(off + sizeof(uint16_t), <, buf->len);
+    g_assert_nonnull(buf->data);
+    g_assert_cmphex(off + sizeof(uint16_t), <, buf->len);
     return lduw_be_p(buf->data + off);
 }
 
 static inline uint32_t apple_mt_spi_buf_read_dword(const AppleMTSPIBuffer *buf,
                                                    size_t off)
 {
-    assert_nonnull(buf->data);
-    assert_cmphex(off + sizeof(uint32_t), <, buf->len);
+    g_assert_nonnull(buf->data);
+    g_assert_cmphex(off + sizeof(uint32_t), <, buf->len);
     return apple_mt_spi_buf_read_word(buf, off) |
            (apple_mt_spi_buf_read_word(buf, off + sizeof(uint16_t)) << 16);
 }
@@ -514,8 +518,8 @@ static void apple_mt_spi_push_no_data(AppleMTSPIBuffer *buf)
 static uint8_t apple_mt_spi_ll_read_payload_byte(AppleMTSPIBuffer *buf,
                                                  size_t off)
 {
-    assert_false(apple_mt_spi_buf_is_empty(buf));
-    assert_cmphex(sizeof(uint32_t) + sizeof(uint64_t) + off + sizeof(uint8_t),
+    g_assert_false(apple_mt_spi_buf_is_empty(buf));
+    g_assert_cmphex(sizeof(uint32_t) + sizeof(uint64_t) + off + sizeof(uint8_t),
                   <=, buf->len);
     return buf->data[sizeof(uint32_t) + sizeof(uint64_t) + off];
 }
@@ -523,8 +527,8 @@ static uint8_t apple_mt_spi_ll_read_payload_byte(AppleMTSPIBuffer *buf,
 static uint16_t apple_mt_spi_ll_read_payload_word(AppleMTSPIBuffer *buf,
                                                   size_t off)
 {
-    assert_false(apple_mt_spi_buf_is_empty(buf));
-    assert_cmphex(sizeof(uint32_t) + sizeof(uint64_t) + off + sizeof(uint16_t),
+    g_assert_false(apple_mt_spi_buf_is_empty(buf));
+    g_assert_cmphex(sizeof(uint32_t) + sizeof(uint64_t) + off + sizeof(uint16_t),
                   <=, buf->len);
     return lduw_le_p(buf->data + sizeof(uint32_t) + sizeof(uint64_t) + off);
 }
@@ -710,7 +714,7 @@ static void apple_mt_spi_handle_fw_packet(AppleMTSPIState *s)
             apple_mt_spi_push_no_data(&buf);
         } else {
             packet = QTAILQ_FIRST(&s->pending_fw);
-            assert_nonnull(packet);
+            g_assert_nonnull(packet);
             apple_mt_spi_push_ll_hdr(&buf, packet->type, 0, 0, 0,
                                      packet->buf.len);
             apple_mt_spi_buf_append(&buf, &packet->buf);
@@ -937,7 +941,7 @@ static void apple_mt_spi_timer_tick(void *opaque)
         apple_mt_spi_schedule_touch_update(s, PATH_STAGE_TOUCHING);
     }
 
-    if (s->btn_state & MOUSE_EVENT_LBUTTON) {
+    if (s->btn_state & BIT32(0)) {
         timer_mod(s->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
                                 NANOSECONDS_PER_SECOND / 20);
     }
@@ -956,10 +960,9 @@ static void apple_mt_spi_end_timer_tick(void *opaque)
     s->prev_y = 0;
 }
 
-static void apple_mt_spi_mouse_event(void *opaque, int dx, int dy, int dz,
+static void apple_mt_spi_mouse_event(AppleMTSPIState *s, int dx, int dy,
                                      int buttons_state)
 {
-    AppleMTSPIState *s = opaque;
 
     QEMU_LOCK_GUARD(&s->lock);
 
@@ -983,15 +986,15 @@ static void apple_mt_spi_mouse_event(void *opaque, int dx, int dy, int dz,
     s->prev_btn_state = s->btn_state;
     s->btn_state = buttons_state;
 
-    if ((s->prev_btn_state & MOUSE_EVENT_LBUTTON) == 0 &&
-        (s->btn_state & MOUSE_EVENT_LBUTTON) != 0) {
+    if ((s->prev_btn_state & BIT32(0)) == 0 &&
+        (s->btn_state & BIT32(0)) != 0) {
         apple_mt_spi_schedule_touch_update(s, PATH_STAGE_MAKE_TOUCH);
 
         timer_del(s->end_timer);
         timer_mod(s->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
                                 NANOSECONDS_PER_SECOND / 10);
-    } else if ((s->prev_btn_state & MOUSE_EVENT_LBUTTON) != 0 &&
-               (s->btn_state & MOUSE_EVENT_LBUTTON) == 0) {
+    } else if ((s->prev_btn_state & BIT32(0)) != 0 &&
+               (s->btn_state & BIT32(0)) == 0) {
         apple_mt_spi_schedule_touch_update(s, PATH_STAGE_BREAK_TOUCH);
 
         timer_del(s->timer);
@@ -999,16 +1002,43 @@ static void apple_mt_spi_mouse_event(void *opaque, int dx, int dy, int dz,
                                     NANOSECONDS_PER_SECOND / 10);
     }
 }
+static void apple_mt_spi_input_event(DeviceState *dev, QemuConsole *src,
+                                     QemuInputEvent *evt)
+{
+    AppleMTSPIState *s = APPLE_MT_SPI(dev);
+
+    if (evt->type == INPUT_EVENT_KIND_ABS) {
+        if (evt->abs.axis == INPUT_AXIS_X) {
+            s->input_x = evt->abs.value;
+        } else if (evt->abs.axis == INPUT_AXIS_Y) {
+            s->input_y = evt->abs.value;
+        }
+    } else if (evt->type == INPUT_EVENT_KIND_BTN &&
+               evt->btn.button == INPUT_BUTTON_LEFT) {
+        s->input_left_down = evt->btn.down;
+    }
+}
+
+static void apple_mt_spi_input_sync(DeviceState *dev)
+{
+    AppleMTSPIState *s = APPLE_MT_SPI(dev);
+
+    apple_mt_spi_mouse_event(s, s->input_x, s->input_y, s->input_left_down);
+}
+
+static const QemuInputHandler apple_mt_spi_input = {
+    .name = "Apple Multitouch HID SPI",
+    .mask = INPUT_EVENT_MASK_ABS | INPUT_EVENT_MASK_BTN,
+    .event = apple_mt_spi_input_event,
+    .sync = apple_mt_spi_input_sync,
+};
+
 static void apple_mt_spi_realize(SSIPeripheral *dev, Error **errp)
 {
-    AppleMTSPIState *s;
-    QEMUPutMouseEntry *entry;
+    QemuInputHandlerState *handler;
 
-    s = container_of(dev, AppleMTSPIState, parent_obj);
-
-    entry = qemu_add_mouse_event_handler(apple_mt_spi_mouse_event, s, 1,
-                                         "Apple Multitouch HID SPI");
-    qemu_activate_mouse_event_handler(entry);
+    handler = qemu_input_handler_register(DEVICE(dev), &apple_mt_spi_input);
+    qemu_input_handler_activate(handler);
 }
 
 static const Property apple_mt_spi_props[] = {

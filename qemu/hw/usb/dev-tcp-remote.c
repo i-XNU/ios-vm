@@ -18,8 +18,8 @@
  */
 
 #include "qemu/osdep.h"
-#include "hw/qdev-properties.h"
-#include "hw/usb.h"
+#include "hw/core/qdev-properties.h"
+#include "hw/usb/usb.h"
 #include "hw/usb/dev-tcp-remote.h"
 #include "hw/usb/tcp-usb.h"
 #include "migration/blocker.h"
@@ -575,7 +575,7 @@ static void usb_tcp_remote_realize(USBDevice *dev, Error **errp)
         usb_tcp_remote_bind_ipv6(s, errp);
         break;
     default:
-        assert_not_reached();
+        g_assert_not_reached();
     }
 
     if (s->socket < 0) {

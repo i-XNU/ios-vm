@@ -21,13 +21,14 @@
 #include "qemu/osdep.h"
 #include "hw/arm/apple-silicon/a9.h"
 #include "hw/arm/apple-silicon/dt.h"
-#include "hw/or-irq.h"
-#include "hw/qdev-properties.h"
+#include "hw/core/or-irq.h"
+#include "hw/core/qdev-properties.h"
 #include "migration/vmstate.h"
 #include "qapi/error.h"
 #include "qemu/error-report.h"
 #include "system/address-spaces.h"
 #include "target/arm/cpregs.h"
+#include "target/arm/cpu-features.h"
 #include "arm-powerctl.h"
 
 #define VMSTATE_A9_CPREG(name) \
@@ -36,7 +37,7 @@
 #define A9_CPREG_DEF(p_name, p_op0, p_op1, p_crn, p_crm, p_op2, p_access,  \
                      p_reset)                                              \
     {                                                                      \
-        .cp = CP_REG_ARM64_SYSREG_CP,                                      \
+        .cp = CP_REG_ARM64_SYSREG,                                      \
         .name = #p_name,                                                   \
         .opc0 = p_op0,                                                     \
         .crn = p_crn,                                                      \
@@ -174,14 +175,14 @@ AppleA9State *apple_a9_create(const char *name, uint32_t cpu_id,
 
     mpidr = acpu->phys_id | (1LL << 31) | (1 << ARM_AFF2_SHIFT);
 
-    cpu->midr = REG_FIELD_DP64(0, MIDR_EL1, IMPLEMENTER, 0x61);
-    cpu->midr = REG_FIELD_DP64(cpu->midr, MIDR_EL1, ARCHITECTURE, 0xf);
-    cpu->midr = REG_FIELD_DP64(cpu->midr, MIDR_EL1, PARTNUM, 0x4); // Maui
-    cpu->midr = REG_FIELD_DP64(cpu->midr, MIDR_EL1, VARIANT, 0x1); // B1
-    cpu->midr = REG_FIELD_DP64(cpu->midr, MIDR_EL1, REVISION, 0x1);
+    cpu->midr = FIELD_DP64(0, MIDR_EL1, IMPLEMENTER, 0x61);
+    cpu->midr = FIELD_DP64(cpu->midr, MIDR_EL1, ARCHITECTURE, 0xf);
+    cpu->midr = FIELD_DP64(cpu->midr, MIDR_EL1, PARTNUM, 0x4); // Maui
+    cpu->midr = FIELD_DP64(cpu->midr, MIDR_EL1, VARIANT, 0x1); // B1
+    cpu->midr = FIELD_DP64(cpu->midr, MIDR_EL1, REVISION, 0x1);
 
     SET_IDREG(&cpu->isar, ID_AA64MMFR1,
-              REG_FIELD_DP64(GET_IDREG(&cpu->isar, ID_AA64MMFR1), ID_AA64MMFR1,
+              FIELD_DP64(GET_IDREG(&cpu->isar, ID_AA64MMFR1), ID_AA64MMFR1,
                              PAN, 0));
 
     object_property_set_uint(obj, "mp-affinity", mpidr, &error_fatal);

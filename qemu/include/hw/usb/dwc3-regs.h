@@ -706,4 +706,3 @@ union dwc3_event {
 
 #define DEPXFERCFG_NUMXFERRES(_v)  ((_v) & 0xffff)
 #endif
-

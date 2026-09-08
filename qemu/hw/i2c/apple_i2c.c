@@ -21,7 +21,7 @@
 #include "qemu/osdep.h"
 #include "hw/i2c/apple_i2c.h"
 #include "hw/i2c/i2c.h"
-#include "hw/irq.h"
+#include "hw/core/irq.h"
 #include "migration/vmstate.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
