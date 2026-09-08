@@ -605,7 +605,10 @@ void aarch64_cpu_pauth_finalize(ARMCPU *cpu, Error **errp)
                                !cpu->prop_pauth_qarma3 &&
                                !cpu->prop_pauth_impdef;
 
-            if (cpu->prop_pauth_qarma5 ||
+            if (cpu->prop_pauth_noop) {
+                isar1 = FIELD_DP64(isar1, ID_AA64ISAR1, API, PauthFeat_NOOP);
+                isar1 = FIELD_DP64(isar1, ID_AA64ISAR1, GPI, 1);
+            } else if (cpu->prop_pauth_qarma5 ||
                 (use_default &&
                  cpu->backcompat_pauth_default_use_qarma5)) {
                 isar1 = FIELD_DP64(isar1, ID_AA64ISAR1, APA, features);
@@ -643,6 +646,9 @@ static const Property arm_cpu_pauth_qarma3_property =
 static Property arm_cpu_pauth_qarma5_property =
     DEFINE_PROP_BOOL("pauth-qarma5", ARMCPU, prop_pauth_qarma5, false);
 
+static const Property arm_cpu_pauth_noop_property =
+    DEFINE_PROP_BOOL("pauth-noop", ARMCPU, prop_pauth_noop, false);
+
 void aarch64_add_pauth_properties(Object *obj)
 {
     ARMCPU *cpu = ARM_CPU(obj);
@@ -663,6 +669,7 @@ void aarch64_add_pauth_properties(Object *obj)
         qdev_property_add_static(DEVICE(obj), &arm_cpu_pauth_impdef_property);
         qdev_property_add_static(DEVICE(obj), &arm_cpu_pauth_qarma3_property);
         qdev_property_add_static(DEVICE(obj), &arm_cpu_pauth_qarma5_property);
+        qdev_property_add_static(DEVICE(obj), &arm_cpu_pauth_noop_property);
     }
 }
 
@@ -823,6 +830,7 @@ static void apple_gxf_init(Object *obj)
     ARMCPU *cpu = ARM_CPU(obj);
 
     set_feature(&cpu->env, ARM_FEATURE_GXF);
+    object_property_set_bool(obj, "pauth-noop", true, &error_abort);
 }
 
 static const TypeInfo apple_gxf_cpu_type = {

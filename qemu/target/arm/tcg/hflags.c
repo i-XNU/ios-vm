@@ -358,14 +358,16 @@ static CPUARMTBFlags rebuild_hflags_a64(CPUARMState *env, int el, int fp_el,
         DP_TBFLAG_ANY(flags, BE_DATA, 1);
     }
 
-    if (cpu_isar_feature(aa64_pauth, env_archcpu(env))) {
+    if (cpu_isar_feature(aa64_pauth, env_archcpu(env)) &&
+        !cpu_isar_feature(aa64_pauth_noop, env_archcpu(env))) {
         /*
          * In order to save space in flags, we record only whether
          * pauth is "inactive", meaning all insns are implemented as
          * a nop, or "active" when some action must be performed.
          * The decision of which action to take is left to a helper.
          */
-        if (sctlr & (SCTLR_EnIA | SCTLR_EnIB | SCTLR_EnDA | SCTLR_EnDB)) {
+        if ((sctlr & (SCTLR_EnIA | SCTLR_EnIB | SCTLR_EnDA | SCTLR_EnDB)) ||
+            (el > 0 && (env->cp15.apctl_el1 & APCTL_AppleMode))) {
             DP_TBFLAG_A64(flags, PAUTH_ACTIVE, 1);
         }
     }

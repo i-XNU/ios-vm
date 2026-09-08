@@ -1621,13 +1621,13 @@ FIELD(PREDDESC, ESZ, 6, 2)
 FIELD(PREDDESC, DATA, 8, 24)
 
 /* Bits within a descriptor passed to the helper_mte_check* functions. */
-FIELD(MTEDESC, MIDX,  0, 4)
-FIELD(MTEDESC, TBI,   4, 2)
-FIELD(MTEDESC, TCMA,  6, 2)
-FIELD(MTEDESC, WRITE, 8, 1)
-FIELD(MTEDESC, ALIGN, 9, 3)
-FIELD(MTEDESC, MTX,   12, 2)
-FIELD(MTEDESC, SIZEM1, 14, 32 - 14)  /* size - 1 */
+FIELD(MTEDESC, MIDX, 0, 5)
+FIELD(MTEDESC, TBI, 5, 2)
+FIELD(MTEDESC, TCMA, 7, 2)
+FIELD(MTEDESC, WRITE, 9, 1)
+FIELD(MTEDESC, ALIGN, 10, 3)
+FIELD(MTEDESC, MTX, 13, 2)
+FIELD(MTEDESC, SIZEM1, 15, 32 - 15)  /* size - 1 */
 
 bool mte_probe(CPUARMState *env, uint32_t desc, uint64_t ptr);
 uint64_t mte_check(CPUARMState *env, uint32_t desc, uint64_t ptr, uintptr_t ra);

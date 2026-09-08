@@ -440,6 +440,10 @@ static void arm_cpu_reset_hold(Object *obj, ResetType type)
         /* Sample rvbar at reset.  */
         env->cp15.rvbar = cpu->rvbar_prop;
         env->pc = env->cp15.rvbar;
+        if (cpu_isar_feature(aa64_pauth, cpu)) {
+            env->keys.m.lo = cpu->m_key_lo;
+            env->keys.m.hi = cpu->m_key_hi;
+        }
 #endif
     } else {
 #if defined(CONFIG_USER_ONLY)
@@ -2569,7 +2573,11 @@ static vaddr aprofile_pointer_wrap(CPUState *cs, int mmu_idx,
      * and all pte's are aligned, so we never produce a wrap for these.
      * Double check that we're not truncating a 40-bit physical address.
      */
-    assert((unsigned)mmu_idx < (ARMMMUIdx_Stage2_S & ARM_MMU_IDX_COREIDX_MASK));
+    bool guarded = mmu_idx >= (ARMMMUIdx_GE10_1 & ARM_MMU_IDX_COREIDX_MASK) &&
+                   mmu_idx <= (ARMMMUIdx_GE30_3_PAN & ARM_MMU_IDX_COREIDX_MASK);
+    /* Guarded indexes describe ordinary stage1 pointers, not page table
+     * or physical accesses, thus keep rejecting the Stage2/Phys gap. */
+    assert((unsigned)mmu_idx < (ARMMMUIdx_Stage2_S & ARM_MMU_IDX_COREIDX_MASK) || guarded);
 
     if (!is_a64(cpu_env(cs))) {
         return (uint32_t)result;

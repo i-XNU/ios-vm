@@ -3304,6 +3304,31 @@ static void spsel_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t val)
 static void sctlr_write(CPUARMState *env, const ARMCPRegInfo *ri,
                         uint64_t value)
 {
+    /* Preserve the EL1 VMSA lock by preserving the current value of the
+     * MMU enable bit when Apple's VMSA_LOCK_SCTLR_M_BIT is active.
+     */
+    /* Prevents ordinary kernel execution from changing the MMU's enabled state
+     * once it has been locked.
+     * value 0: MMU disabled.
+     * value 1: MMU enabled.
+     * VMSA_LOCK_SCTLR_EL1:   Prevents writes to the entire register.
+     * VMSA_LOCK_SCTLR_M_BIT: Prevents changes only to the MMU enable bit.
+     */
+    if (ri->fieldoffset == offsetof(CPUARMState, cp15.sctlr_el[1]) &&
+        !arm_is_guarded(env)) {
+        if (env->cp15.vmsa_lock_el1 & VMSA_LOCK_SCTLR_EL1) {
+            return;
+        }
+        if (env->cp15.vmsa_lock_el1 & VMSA_LOCK_SCTLR_M_BIT) {
+            /* SCTLR_M is bit 0 of SCTLR_EL1, which controls stage1 memory
+             * translation.
+             * Preserves the MMU enable bit while allowing other SCTLR_EL1
+             * writes.
+             */
+            value = (value & ~SCTLR_M) | (raw_read(env, ri) & SCTLR_M);
+        }
+    } /* Retain masking, hflags, TLB and nested virtualization behavior. */
+
     ARMCPU *cpu = env_archcpu(env);
 
     if (arm_feature(env, ARM_FEATURE_PMSA) && !cpu->has_mpu) {
@@ -5319,26 +5344,81 @@ static CPAccessResult access_pauth(CPUARMState *env, const ARMCPRegInfo *ri,
     return CP_ACCESS_OK;
 }
 
+/*
+* pauth_*: Emulate Apple's pointer authentication.
+* Model the effective pointer authentication key as a combination of the
+* guest provided key and a CPU master key.
+* The master key is 128 bits, divided into two 64-bit halves.
+* m.lo contains the lower 64 bits while m.hi contains the upper 64 bits.
+* In Inferno's original T8030 implementation, the master key is randomly
+* generated during machine reset and shared across CPUs.
+*/
+
+static void pauth_write_lo(CPUARMState *env, const ARMCPRegInfo *ri,
+                           uint64_t value)
+{
+    assert(ri->fieldoffset);
+    if (env->cp15.apctl_el1 & APCTL_AppleMode) {
+        value ^= env->keys.m.lo;
+    }
+    raw_write(env, ri, value);
+}
+
+static void pauth_write_hi(CPUARMState *env, const ARMCPRegInfo *ri,
+                           uint64_t value)
+{
+    assert(ri->fieldoffset);
+    if (env->cp15.apctl_el1 & APCTL_AppleMode) {
+        value ^= env->keys.m.hi;
+    }
+    raw_write(env, ri, value);
+}
+
+/* The guest can modify the control bits while the emulator retains ownership
+ * of the master key validity status.
+ */
+static void apctl_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                        uint64_t value)
+{
+    assert(ri->fieldoffset);
+    /* Make MKEYVld effectively read-only to guest software.
+     * The register contains the following defined bits:
+     * Bit 0: AppleMode: Enables Apple specific PAC behavior.
+     * Bit 1: MKEYVld:   Indicates that the master key is valid.
+     * Bit 2: KernKeyEn: Enables kernel key usage.
+     */
+    /* Preserve the read-only master key validity bit across guest writes. */
+    value &= ~APCTL_MKEYVld; // Clears the guest provided value of MKEYVld.
+    // Restores the existing value from the emulated register.
+    value |= raw_read(env, ri) & APCTL_MKEYVld;
+    raw_write(env, ri, value);
+    arm_rebuild_hflags(env);
+}
+
 static const ARMCPRegInfo pauth_reginfo[] = {
     { .name = "APDAKEYLO_EL1", .state = ARM_CP_STATE_AA64,
       .opc0 = 3, .opc1 = 0, .crn = 2, .crm = 2, .opc2 = 0,
       .access = PL1_RW, .accessfn = access_pauth,
       .fgt = FGT_APDAKEY,
+      .writefn = pauth_write_lo, .raw_writefn = raw_write,
       .fieldoffset = offsetof(CPUARMState, keys.apda.lo) },
     { .name = "APDAKEYHI_EL1", .state = ARM_CP_STATE_AA64,
       .opc0 = 3, .opc1 = 0, .crn = 2, .crm = 2, .opc2 = 1,
       .access = PL1_RW, .accessfn = access_pauth,
       .fgt = FGT_APDAKEY,
+      .writefn = pauth_write_hi, .raw_writefn = raw_write,
       .fieldoffset = offsetof(CPUARMState, keys.apda.hi) },
     { .name = "APDBKEYLO_EL1", .state = ARM_CP_STATE_AA64,
       .opc0 = 3, .opc1 = 0, .crn = 2, .crm = 2, .opc2 = 2,
       .access = PL1_RW, .accessfn = access_pauth,
       .fgt = FGT_APDBKEY,
+      .writefn = pauth_write_lo, .raw_writefn = raw_write,
       .fieldoffset = offsetof(CPUARMState, keys.apdb.lo) },
     { .name = "APDBKEYHI_EL1", .state = ARM_CP_STATE_AA64,
       .opc0 = 3, .opc1 = 0, .crn = 2, .crm = 2, .opc2 = 3,
       .access = PL1_RW, .accessfn = access_pauth,
       .fgt = FGT_APDBKEY,
+      .writefn = pauth_write_hi, .raw_writefn = raw_write,
       .fieldoffset = offsetof(CPUARMState, keys.apdb.hi) },
     { .name = "APGAKEYLO_EL1", .state = ARM_CP_STATE_AA64,
       .opc0 = 3, .opc1 = 0, .crn = 2, .crm = 3, .opc2 = 0,
@@ -5354,21 +5434,25 @@ static const ARMCPRegInfo pauth_reginfo[] = {
       .opc0 = 3, .opc1 = 0, .crn = 2, .crm = 1, .opc2 = 0,
       .access = PL1_RW, .accessfn = access_pauth,
       .fgt = FGT_APIAKEY,
+      .writefn = pauth_write_lo, .raw_writefn = raw_write,
       .fieldoffset = offsetof(CPUARMState, keys.apia.lo) },
     { .name = "APIAKEYHI_EL1", .state = ARM_CP_STATE_AA64,
       .opc0 = 3, .opc1 = 0, .crn = 2, .crm = 1, .opc2 = 1,
       .access = PL1_RW, .accessfn = access_pauth,
       .fgt = FGT_APIAKEY,
+      .writefn = pauth_write_hi, .raw_writefn = raw_write,
       .fieldoffset = offsetof(CPUARMState, keys.apia.hi) },
     { .name = "APIBKEYLO_EL1", .state = ARM_CP_STATE_AA64,
       .opc0 = 3, .opc1 = 0, .crn = 2, .crm = 1, .opc2 = 2,
       .access = PL1_RW, .accessfn = access_pauth,
       .fgt = FGT_APIBKEY,
+      .writefn = pauth_write_lo, .raw_writefn = raw_write,
       .fieldoffset = offsetof(CPUARMState, keys.apib.lo) },
     { .name = "APIBKEYHI_EL1", .state = ARM_CP_STATE_AA64,
       .opc0 = 3, .opc1 = 0, .crn = 2, .crm = 1, .opc2 = 3,
       .access = PL1_RW, .accessfn = access_pauth,
       .fgt = FGT_APIBKEY,
+      .writefn = pauth_write_hi, .raw_writefn = raw_write,
       .fieldoffset = offsetof(CPUARMState, keys.apib.hi) },
 };
 
@@ -5387,6 +5471,78 @@ static CPAccessResult access_rndr(CPUARMState *env, const ARMCPRegInfo *ri,
     }
     return CP_ACCESS_OK;
 }
+
+/* Apple controls are confined to the GXF CPU family. Generic CPUs retain
+ * the native QEMU register surface and VHE redirection logic.
+ */
+/* VMSA lock bits can only accumulate until CPU reset. */
+static void apple_vmsa_lock_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                                  uint64_t value)
+{
+    raw_write(env, ri, raw_read(env, ri) | value);
+}
+
+static const ARMCPRegInfo apple_pauth_reginfo[] = {
+    { .name        = "VMSA_LOCK_EL1",
+      .state       = ARM_CP_STATE_AA64,
+      .opc0        = 3,
+      .opc1        = 4,
+      .crn         = 15,
+      .crm         = 1,
+      .opc2        = 2,
+      .access      = PL1_RW,
+      .fieldoffset = offsetof(CPUARMState, cp15.vmsa_lock_el1),
+      .writefn     = apple_vmsa_lock_write,
+      .raw_writefn = raw_write
+    },
+    { .name        = "KERNELKEYLO_EL1",
+      .state       = ARM_CP_STATE_AA64,
+      .opc0        = 3,
+      .opc1        = 4,
+      .crn         = 15,
+      .crm         = 1,
+      .opc2        = 0,
+      .access      = PL1_RW,
+      .accessfn    = access_pauth,
+      .fieldoffset = offsetof(CPUARMState, keys.kernel.lo)
+    },
+    { .name        = "KERNELKEYHI_EL1",
+      .state       = ARM_CP_STATE_AA64,
+      .opc0        = 3,
+      .opc1        = 4,
+      .crn         = 15,
+      .crm         = 1,
+      .opc2        = 1,
+      .access      = PL1_RW,
+      .accessfn    = access_pauth,
+      .fieldoffset = offsetof(CPUARMState, keys.kernel.hi)
+    },
+    { .name        = "APCTL_EL1",
+      .state       = ARM_CP_STATE_AA64,
+      .opc0        = 3,
+      .opc1        = 4,
+      .crn         = 15,
+      .crm         = 0,
+      .opc2        = 4,
+      .access      = PL1_RW,
+      .accessfn    = access_pauth,
+      .writefn     = apctl_write,
+      .raw_writefn = raw_write,
+      .resetvalue  = APCTL_MKEYVld,
+      .fieldoffset = offsetof(CPUARMState, cp15.apctl_el1)
+    },
+    { .name        = "APCFG_EL1",
+      .state       = ARM_CP_STATE_AA64,
+      .opc0        = 3,
+      .opc1        = 4,
+      .crn         = 15,
+      .crm         = 0,
+      .opc2        = 6,
+      .access      = PL1_RW,
+      .accessfn    = access_pauth,
+      .resetvalue  = APCFG_EL1_ELXENKEY,
+      .fieldoffset = offsetof(CPUARMState, cp15.apcfg_el1) },
+};
 
 static uint64_t rndr_readfn(CPUARMState *env, const ARMCPRegInfo *ri)
 {
@@ -7550,6 +7706,9 @@ void register_cp_regs_for_features(ARMCPU *cpu)
     }
     if (cpu_isar_feature(aa64_pauth, cpu)) {
         define_arm_cp_regs(cpu, pauth_reginfo);
+        if (object_dynamic_cast(OBJECT(cpu), ARM_CPU_TYPE_NAME("apple-gxf"))) {
+            define_arm_cp_regs(cpu, apple_pauth_reginfo);
+        }
     }
     if (cpu_isar_feature(aa64_rndr, cpu) ||
         cpu_isar_feature(aa64_rng_trap, cpu)) {
@@ -8013,7 +8172,18 @@ void define_one_arm_cp_reg(ARMCPU *cpu, const ARMCPRegInfo *r)
             g_assert_not_reached();
         }
         /* assert our permissions are not too lax (stricter is fine) */
-        assert((r->access & ~mask) == 0);
+        /* Our private Apple Op1 encodings retain their declared EL1
+         * access.
+         */
+        bool apple = object_dynamic_cast(OBJECT(cpu), ARM_CPU_TYPE_NAME("apple-gxf")) &&
+                     r->opc0 == 3 && r->crn == 15;
+        if (!apple && (r->access & ~mask)) {
+            error_report(
+                "Invalid Op1/access combination for ARM register %s",
+                r->name
+            );
+        }
+        assert(apple || (r->access & ~mask) == 0);
     }
 
     /*

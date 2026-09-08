@@ -780,6 +780,7 @@ typedef struct CPUArchState {
         ARMPACKey apdb;
         ARMPACKey apga;
         ARMPACKey m;
+        ARMPACKey kernel;
     } keys;
 
     uint64_t scxtnum_el[4];
@@ -1185,6 +1186,7 @@ struct ArchCPU {
      */
     bool prop_pauth;
     bool prop_pauth_impdef;
+    bool prop_pauth_noop; /* Inferno development mode, only default on Apple CPUs. */
     bool prop_pauth_qarma3;
     bool prop_pauth_qarma5;
     bool prop_lpa2;
@@ -2545,7 +2547,8 @@ FIELD(TBFLAG_ANY, AARCH64_STATE, 0, 1)
 FIELD(TBFLAG_ANY, SS_ACTIVE, 1, 1)
 FIELD(TBFLAG_ANY, PSTATE__SS, 2, 1)      /* Not cached. */
 FIELD(TBFLAG_ANY, BE_DATA, 3, 1)
-FIELD(TBFLAG_ANY, MMUIDX, 4, 4)
+/* Inferno guarded regimes use core indexes 22..28. */
+FIELD(TBFLAG_ANY, MMUIDX, 4, 5)
 /* Target EL if we take a floating-point-disabled exception */
 FIELD(TBFLAG_ANY, FPEXC_EL, 8, 2)
 /* Memory operations require alignment: SCTLR_ELx.A or CCR.UNALIGN_TRP */
