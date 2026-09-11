@@ -6,6 +6,8 @@ firmware/*
 sdk/
 *.bak
 
+qemu/subprojects/libblkio
+
 #### C ####
 # Prerequisites
 *.d
