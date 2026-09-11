@@ -26,6 +26,7 @@
 #define EP_MANAGEMENT (0)
 #define EP_CRASHLOG (1)
 #define EP_USER_START (32)
+#define RTKIT_V10_ROLLCALL_BITS (52)
 
 #define EP0_IDLE (0)
 #define EP0_WAIT_HELLO (1)
@@ -89,7 +90,7 @@ typedef union {
             uint32_t end : 1;
         } rollcall_v11;
         struct {
-            uint64_t mask : 52;
+            uint64_t mask : RTKIT_V10_ROLLCALL_BITS;
         } rollcall_v10;
     };
     struct {
@@ -152,14 +153,15 @@ void apple_rtkit_send_user_msg(AppleRTKit *s, uint8_t ep, uint64_t data)
 static void apple_rtkit_register_ep(AppleRTKit *s, uint8_t ep, void *opaque,
                                     AppleRTKitEPHandler *handler, bool user)
 {
-    g_assert_null(AppleRTKitEPTable_get(s->endpoints, ep));
+    gpointer key = GUINT_TO_POINTER(ep);
+    AppleRTKitEPData data = {
+        .opaque = opaque,
+        .handler = handler,
+        .user = user,
+    };
 
-    AppleRTKitEPTable_set_at(s->endpoints, ep,
-                             (AppleRTKitEPData){
-                                 .opaque = opaque,
-                                 .handler = handler,
-                                 .user = user,
-                             });
+    g_assert_false(g_hash_table_contains(s->endpoints, key));
+    g_hash_table_insert(s->endpoints, key, g_memdup2(&data, sizeof(data)));
 }
 
 void apple_rtkit_register_control_ep(AppleRTKit *s, uint8_t ep, void *opaque,
@@ -178,7 +180,7 @@ void apple_rtkit_register_user_ep(AppleRTKit *s, uint8_t ep, void *opaque,
 
 static void apple_rtkit_unregister_ep(AppleRTKit *s, uint8_t ep)
 {
-    AppleRTKitEPTable_erase(s->endpoints, ep);
+    g_hash_table_remove(s->endpoints, GUINT_TO_POINTER(ep));
 }
 
 void apple_rtkit_unregister_control_ep(AppleRTKit *s, uint8_t ep)
@@ -215,16 +217,28 @@ static void apple_rtkit_mgmt_send_hello(AppleRTKit *s)
 static void apple_rtkit_mgmt_rollcall_v10(AppleRTKit *s)
 {
     AppleRTKitManagementMessage msg = { 0 };
-    AppleRTKitEPTable_it_t it;
-    const AppleRTKitEPTable_pair_ct *cref;
+    GHashTableIter it;
+    gpointer key;
 
     msg.type = MSG_TYPE_ROLLCALL;
-    for (AppleRTKitEPTable_it(it, s->endpoints); !AppleRTKitEPTable_end_p(it);
-         AppleRTKitEPTable_next(it)) {
-        cref = AppleRTKitEPTable_cref(it);
-        msg.rollcall_v10.mask |= BIT_ULL(cref->key);
+    g_hash_table_iter_init(&it, s->endpoints);
+    while (g_hash_table_iter_next(&it, &key, NULL)) {
+        unsigned int ep = GPOINTER_TO_UINT(key);
+
+        if (ep < RTKIT_V10_ROLLCALL_BITS) {
+            msg.rollcall_v10.mask |= BIT_ULL(ep);
+        }
     }
     apple_rtkit_send_control_msg(s, EP_MANAGEMENT, msg.raw);
+}
+
+static gint apple_rtkit_ep_compare(gconstpointer a, gconstpointer b,
+                                   gpointer opaque)
+{
+    unsigned int ep_a = GPOINTER_TO_UINT(a);
+    unsigned int ep_b = GPOINTER_TO_UINT(b);
+
+    return (ep_a > ep_b) - (ep_a < ep_b);
 }
 
 static void apple_rtkit_mgmt_rollcall_v11(AppleRTKit *s)
@@ -232,18 +246,16 @@ static void apple_rtkit_mgmt_rollcall_v11(AppleRTKit *s)
     AppleA7IOP *a7iop = &s->parent_obj;
     AppleA7IOPMessage *msg;
     AppleRTKitManagementMessage mgmt_msg = { 0 };
-    AppleRTKitEPTable_it_t it;
-    const AppleRTKitEPTable_pair_ct *cref;
-    uint32_t ep;
+    g_autoptr(GList) keys = g_hash_table_get_keys(s->endpoints);
     uint32_t mask = 0;
     uint32_t last_block = 0;
 
     g_assert_true(QTAILQ_EMPTY(&s->rollcall));
 
-    for (AppleRTKitEPTable_it(it, s->endpoints); !AppleRTKitEPTable_end_p(it);
-         AppleRTKitEPTable_next(it)) {
-        cref = AppleRTKitEPTable_cref(it);
-        ep = cref->key;
+    /* Send each v11 endpoint block once, in ascending block order. */
+    keys = g_list_sort_with_data(keys, apple_rtkit_ep_compare, NULL);
+    for (GList *entry = keys; entry != NULL; entry = entry->next) {
+        uint32_t ep = GPOINTER_TO_UINT(entry->data);
 
         if (ep / EP_USER_START != last_block && mask != 0) {
             mgmt_msg.type = MSG_TYPE_ROLLCALL;
@@ -401,7 +413,8 @@ static void apple_rtkit_handle_messages_bh(void *opaque)
     while (!apple_a7iop_mailbox_is_empty(a7iop->iop_mailbox)) {
         msg = apple_a7iop_recv_iop(a7iop);
         rtk_msg = (AppleRTKitMessage *)msg->data;
-        data = AppleRTKitEPTable_get(s->endpoints, rtk_msg->endpoint);
+        data = g_hash_table_lookup(s->endpoints,
+                                   GUINT_TO_POINTER(rtk_msg->endpoint));
         if (data != NULL && data->handler != NULL) {
             data->handler(data->opaque,
                           data->user ? rtk_msg->endpoint - EP_USER_START :
@@ -427,7 +440,8 @@ void apple_rtkit_init(AppleRTKit *s, void *opaque, const char *role,
                      apple_rtkit_handle_messages_bh);
 
     s->opaque = opaque ? opaque : s;
-    AppleRTKitEPTable_init(s->endpoints);
+    s->endpoints = g_hash_table_new_full(g_direct_hash, g_direct_equal,
+                                         NULL, g_free);
     s->ops = ops;
     QTAILQ_INIT(&s->rollcall);
     qemu_mutex_init(&s->lock);
@@ -490,11 +504,19 @@ static void apple_rtkit_class_init(ObjectClass *klass, const void *data)
     set_bit(DEVICE_CATEGORY_MISC, dc->categories);
 }
 
+static void apple_rtkit_instance_finalize(Object *obj)
+{
+    AppleRTKit *s = APPLE_RTKIT(obj);
+
+    g_clear_pointer(&s->endpoints, g_hash_table_unref);
+}
+
 static const TypeInfo apple_rtkit_info = {
     .name = TYPE_APPLE_RTKIT,
     .parent = TYPE_APPLE_A7IOP,
     .instance_size = sizeof(AppleRTKit),
     .class_size = sizeof(AppleRTKitClass),
+    .instance_finalize = apple_rtkit_instance_finalize,
     .class_init = apple_rtkit_class_init,
 };
 
