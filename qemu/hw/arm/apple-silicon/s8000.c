@@ -678,7 +678,8 @@ static void s8000_create_aic(AppleS8000MachineState *s8000)
     timebase = apple_dt_get_node(soc, "aic-timebase");
     g_assert_nonnull(timebase);
 
-    s8000->aic = apple_aic_create(machine->smp.cpus, child, timebase);
+    s8000->aic = apple_aic_create(machine->smp.cpus, child, timebase,
+                                   s8000->armio_base);
     object_property_add_child(OBJECT(s8000), "aic", OBJECT(s8000->aic));
     g_assert_nonnull(s8000->aic);
     sysbus_realize(s8000->aic, &error_fatal);

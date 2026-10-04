@@ -562,7 +562,7 @@ static void gen_goto_tb(DisasContext *s, unsigned tb_slot_idx, int64_t diff)
         if (s->ss_active) {
             gen_step_complete_exception(s);
         } else {
-            tcg_gen_lookup_and_goto_ptr();
+            tcg_gen_lookup_and_goto_ptr_custom(gen_helper_lookup_tb_a64);
             s->base.is_jmp = DISAS_NORETURN;
         }
     }
@@ -2057,64 +2057,54 @@ static bool trans_BLRA(DisasContext *s, arg_bra *a)
     return true;
 }
 
-static bool trans_ERET(DisasContext *s, arg_ERET *a)
+/* Plain ERET has no authentication operand. */
+static bool do_eret(DisasContext *s, const arg_reta *auth)
 {
 #ifdef CONFIG_USER_ONLY
     return false;
 #else
     TCGv_i64 dst;
 
+    if (auth && !dc_isar_feature(aa64_pauth, s)) {
+        return false;
+    }
     if (s->current_el == 0) {
         return false;
     }
+    /* The FGT trap takes precedence over an authentication trap. */
     if (s->trap_eret) {
-        gen_exception_insn_el(s, 0, EXCP_UDEF, syn_erettrap(0), 2);
+        /* ERET, ERETAA and ERETAB encode 0, 2 and 3 respectively. */
+        int op = auth ? 2 + auth->m : 0;
+
+        gen_exception_insn_el(s, 0, EXCP_UDEF, syn_erettrap(op), 2);
         return true;
     }
+
+    /* Select the saved ELR bank before any authentication. */
     dst = tcg_temp_new_i64();
     tcg_gen_ld_i64(dst, tcg_env,
-                   offsetof(CPUARMState, elr_el[s->current_el]));
+                   s->guarded ? offsetof(CPUARMState, gxf.elr_gl[s->current_el])
+                              : offsetof(CPUARMState, elr_el[s->current_el]));
+    if (auth) {
+        dst = auth_branch_target(s, dst, cpu_X[31], !auth->m);
+    }
 
     translator_io_start(&s->base);
-
     gen_helper_exception_return(tcg_env, dst);
-    /* Must exit loop to check un-masked IRQs */
+    /* Exit the loop to check for unmasked IRQs. */
     s->base.is_jmp = DISAS_EXIT;
     return true;
 #endif
 }
 
+static bool trans_ERET(DisasContext *s, arg_ERET *a)
+{
+    return do_eret(s, NULL);
+}
+
 static bool trans_ERETA(DisasContext *s, arg_reta *a)
 {
-#ifdef CONFIG_USER_ONLY
-    return false;
-#else
-    TCGv_i64 dst;
-
-    if (!dc_isar_feature(aa64_pauth, s)) {
-        return false;
-    }
-    if (s->current_el == 0) {
-        return false;
-    }
-    /* The FGT trap takes precedence over an auth trap. */
-    if (s->trap_eret) {
-        gen_exception_insn_el(s, 0, EXCP_UDEF, syn_erettrap(a->m ? 3 : 2), 2);
-        return true;
-    }
-    dst = tcg_temp_new_i64();
-    tcg_gen_ld_i64(dst, tcg_env,
-                   offsetof(CPUARMState, elr_el[s->current_el]));
-
-    dst = auth_branch_target(s, dst, cpu_X[31], !a->m);
-
-    translator_io_start(&s->base);
-
-    gen_helper_exception_return(tcg_env, dst);
-    /* Must exit loop to check un-masked IRQs */
-    s->base.is_jmp = DISAS_EXIT;
-    return true;
-#endif
+    return do_eret(s, a);
 }
 
 static bool trans_NOP(DisasContext *s, arg_NOP *a)
@@ -10921,6 +10911,86 @@ TRANS_FEAT(F2CVTL, aa64_f8cvt, do_f8cvt, a, gen_helper_advsimd_fcvtl_hb, true)
 TRANS_FEAT(BF1CVTL, aa64_f8cvt, do_f8cvt, a, gen_helper_advsimd_bfcvtl, false)
 TRANS_FEAT(BF2CVTL, aa64_f8cvt, do_f8cvt, a, gen_helper_advsimd_bfcvtl, true)
 
+/* Decode the supported FEAT_CPA and FEAT_PAuth_LR instructions.
+ * Return false for all other cases so the remaining decoders can try.
+ */
+static bool disas_extended_pointer(DisasContext *s, uint32_t insn)
+{
+    unsigned rd = extract32(insn, 0, 5);
+    unsigned rn = extract32(insn, 5, 5);
+    unsigned rm = extract32(insn, 16, 5);
+    if (dc_isar_feature(aa64_cpa, s)) {
+        if ((insn & 0xbfe0e000U) == 0x9a002000U) {
+            TCGv_i64 offset = tcg_temp_new_i64();
+            tcg_gen_shli_i64(offset, cpu_reg(s, rm), extract32(insn, 10, 3));
+            gen_helper_checked_pointer(cpu_reg_sp(s, rd), cpu_reg_sp(s, rn),
+                                       offset, tcg_constant_i64(0),
+                                       tcg_constant_i32(extract32(insn, 30, 1)));
+            return true;
+        }
+        if ((insn & 0xffe00000U) == 0x9b600000U) {
+            unsigned ra = extract32(insn, 10, 5);
+            gen_helper_checked_pointer(cpu_reg(s, rd), cpu_reg(s, ra),
+                                       cpu_reg(s, rn), cpu_reg(s, rm),
+                                       tcg_constant_i32(2 | extract32(insn, 15, 1)));
+            return true;
+        }
+    }
+    if (!dc_isar_feature(aa64_pauth_lr, s)) {
+        return false;
+    }
+    unsigned flags = 0;
+    bool branch = false, small_regs = false;
+    TCGv_i64 second;
+    switch (insn) {
+    case 0xdac1a3fe: case 0xdac1a7fe: /* PACI[AB]SPPC */
+    case 0xdac183fe: case 0xdac187fe: /* PACNBI[AB]SPPC */
+        flags = extract32(insn, 10, 1);
+        second = tcg_temp_new_i64();
+        gen_pc_plus_diff(s, second, 0);
+        break;
+    case 0xdac18bfe: case 0xdac18ffe: /* PACI[AB]171615 */
+    case 0xdac1bbfe: case 0xdac1bffe: /* AUTI[AB]171615 */
+        flags = extract32(insn, 10, 1) | (extract32(insn, 12, 1) ? 2 : 0);
+        small_regs = true;
+        second = cpu_X[15];
+        break;
+    default:
+        if ((insn & 0xffc0001fU) == 0xf380001fU ||
+            (insn & 0xffc0001fU) == 0x5500001fU) {
+            flags = 2 | extract32(insn, 21, 1);
+            branch = (insn & 0xff000000U) == 0x55000000U;
+            second = tcg_temp_new_i64();
+            gen_pc_plus_diff(s, second, -(int64_t)extract32(insn, 5, 16) * 4);
+        } else if ((insn & 0xfffff81fU) == 0xdac1901eU) {
+            flags = 2 | extract32(insn, 10, 1);
+            second = cpu_reg(s, rn);
+        } else if ((insn & 0xfffffbe0U) == 0xd65f0be0U && rd != 31) {
+            flags = 2 | extract32(insn, 10, 1);
+            branch = true;
+            second = cpu_reg(s, rd);
+        } else {
+            return false;
+        }
+        break;
+    }
+    TCGv_i64 pointer = cpu_X[small_regs ? 17 : 30];
+    TCGv_i64 first = cpu_X[small_regs ? 16 : 31];
+    TCGv_i64 result = branch ? tcg_temp_new_i64() : pointer;
+    if (s->pauth_active) {
+        gen_helper_pauth2(result, tcg_env, pointer, first, second,
+                         tcg_constant_i32(flags | (branch ? 4 : 0)));
+    } else if (branch) {
+        tcg_gen_mov_i64(result, pointer);
+    }
+    if (branch) {
+        /* Combined authenticated returns do not overwrite the signed LR. */
+        gen_a64_set_pc(s, result);
+        s->base.is_jmp = DISAS_JUMP;
+    }
+    return true;
+}
+
 static bool trans_OK(DisasContext *s, arg_OK *a)
 {
     return true;
@@ -10941,7 +11011,7 @@ static bool trans_FAIL(DisasContext *s, arg_OK *a)
  * On a guarded page, there are a limited number of insns
  * that may be present at the branch target:
  *   - branch target identifiers,
- *   - paciasp, pacibsp,
+ *   - paciasp, pacibsp, paciasppc, pacibsppc,
  *   - BRK insn
  *   - HLT insn
  * Anything else causes a Branch Target Exception.
@@ -10950,6 +11020,9 @@ static bool trans_FAIL(DisasContext *s, arg_OK *a)
  */
 static bool btype_destination_ok(uint32_t insn, bool bt, int btype)
 {
+    if (insn == 0xdac1a3feU || insn == 0xdac1a7feU) {
+        return !bt || btype != 3;
+    }
     if ((insn & 0xfffff01fu) == 0xd503201fu) {
         /* HINT space */
         switch (extract32(insn, 5, 7)) {
@@ -11025,7 +11098,9 @@ static void aarch64_tr_init_disas_context(DisasContextBase *dcbase,
     dc->max_svl = arm_cpu->sme_max_vq * 16;
     dc->max_any_vl = MAX(dc->max_svl, arm_cpu->sve_max_vq * 16);
     dc->gxf_active = arm_feature(env, ARM_FEATURE_GXF);
-    dc->guarded = dc->gxf_active && arm_is_guarded(env);
+    dc->apple_sptm = arm_feature(env, ARM_FEATURE_APPLE_SPTM);
+    dc->apple_t8140 = arm_feature(env, ARM_FEATURE_APPLE_T8140);
+    dc->guarded = EX_TBFLAG_A64(tb_flags, APPLE_GUARDED);
     dc->pauth_active = EX_TBFLAG_A64(tb_flags, PAUTH_ACTIVE);
     dc->bt = EX_TBFLAG_A64(tb_flags, BT);
     dc->btype = EX_TBFLAG_A64(tb_flags, BTYPE);
@@ -11120,8 +11195,20 @@ static bool disas_apple_insn(DisasContext *s, uint32_t insn)
     rn = extract32(insn, 5, 5);
     rd = extract32(insn, 0, 5);
 
-    if (s->current_el == 0) {
+    if (s->current_el == 0 && !s->apple_sptm) {
         return false;
+    }
+
+    if (s->apple_sptm && (insn & ~3U) == 0x00201460) {
+        /* Model all four SDSB scopes with the same full TCG barrier. */
+        tcg_gen_mb(TCG_BAR_SC | TCG_MO_ALL);
+        return true;
+    }
+    if (s->apple_t8140 && s->guarded && s->current_el == 2 &&
+        (insn == 0x00201328 || insn == 0x00201401)) {
+        /* Passive SAPT storage has no DMA translation cache to invalidate. */
+        tcg_gen_mb(TCG_BAR_SC | TCG_MO_ALL);
+        return true;
     }
 
     switch (opcode) {
@@ -11139,7 +11226,7 @@ static bool disas_apple_insn(DisasContext *s, uint32_t insn)
         }
         switch (rn) {
             case 1: // GENTER
-                if (s->guarded) {
+                if (s->guarded && !s->apple_sptm) {
                     qemu_log_mask(LOG_UNIMP, "%s: used GENTER while still guarded.\n", __func__);
                     return false;
                 }
@@ -11252,7 +11339,8 @@ static void aarch64_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
         disas_sme_fa64(s, insn);
     }
 
-    if (!disas_a64(s, insn) &&
+    if (!disas_extended_pointer(s, insn) &&
+        !disas_a64(s, insn) &&
         !disas_sme(s, insn) &&
         !disas_sve(s, insn) &&
         !(s->gxf_active && (insn & 0x9e000000) == 0 && disas_apple_insn(s, insn))) {
@@ -11306,7 +11394,7 @@ static void aarch64_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
             gen_a64_update_pc(dc, 4);
             /* fall through */
         case DISAS_JUMP:
-            tcg_gen_lookup_and_goto_ptr();
+            tcg_gen_lookup_and_goto_ptr_custom(gen_helper_lookup_tb_a64);
             break;
         case DISAS_NORETURN:
         case DISAS_SWI:

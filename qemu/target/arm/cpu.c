@@ -2399,6 +2399,9 @@ static void arm_cpu_realizefn(DeviceState *dev, Error **errp)
 #endif
 
     register_cp_regs_for_features(cpu);
+    if (cpu->register_board_regs) {
+        cpu->register_board_regs(cpu, cpu->board_regs_opaque);
+    }
     arm_cpu_register_gdb_regs_for_features(cpu);
     arm_cpu_register_gdb_commands(cpu);
 

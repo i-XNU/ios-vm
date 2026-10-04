@@ -1047,7 +1047,8 @@ static void t8030_create_aic(AppleT8030MachineState *t8030)
     timebase = apple_dt_get_node(soc, "aic-timebase");
     g_assert_nonnull(timebase);
 
-    t8030->aic = apple_aic_create(t8030_real_cpu_count(t8030), child, timebase);
+    t8030->aic = apple_aic_create(t8030_real_cpu_count(t8030), child,
+                                   timebase, t8030->armio_base);
     object_property_add_child(OBJECT(t8030), "aic", OBJECT(t8030->aic));
     g_assert_nonnull(t8030->aic);
     sysbus_realize(t8030->aic, &error_fatal);

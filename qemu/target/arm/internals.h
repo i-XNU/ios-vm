@@ -541,6 +541,26 @@ static inline int arm_current_el(CPUARMState *env)
     }
 }
 
+/* Return true if the processor is in GXF state */
+static inline bool arm_is_guarded(CPUARMState *env) {
+    if (arm_feature(env, ARM_FEATURE_APPLE_SPTM))
+        return env->gxf.current_guarded;
+
+    return arm_feature(env, ARM_FEATURE_GXF) && (arm_current_el(env) > 0) &&
+           (env->gxf.gxf_status_el[arm_current_el(env)] & 1);
+}
+
+/* Return true when APRR or SPRR supplies the permission table. */
+static inline bool arm_is_sprr_enabled(CPUARMState* env) {
+    int el = arm_current_el(env);
+
+    if (el == 0 && arm_feature(env, ARM_FEATURE_APPLE_SPTM))
+        el = (arm_hcr_el2_eff(env) & HCR_TGE) ? 2 : 1;
+
+    return arm_feature(env, ARM_FEATURE_APRR) ||
+           (env->sprr.sprr_config_el[el] & 1);
+}
+
 static inline bool arm_cpu_data_is_big_endian_a32(CPUARMState *env,
                                                   bool sctlr_b)
 {
@@ -589,17 +609,6 @@ static inline bool arm_cpu_bswap_data(CPUARMState *env)
 }
 #endif
 
-static inline bool arm_is_guarded(CPUARMState *env)
-{
-    return arm_feature(env, ARM_FEATURE_GXF) && (arm_current_el(env) > 0) &&
-           (env->gxf.gxf_status_el[arm_current_el(env)] & 1);
-}
-
-static inline bool arm_is_sprr_enabled(CPUARMState *env)
-{
-    return env->sprr.sprr_config_el[arm_current_el(env)] & 1;
-}
-
 static inline void aarch64_save_sp(CPUARMState *env, int el)
 {
     if (env->pstate & PSTATE_SP) {
@@ -609,7 +618,11 @@ static inline void aarch64_save_sp(CPUARMState *env, int el)
             env->sp_el[el] = env->xregs[31];
         }
     } else {
-        env->sp_el[0] = env->xregs[31];
+        if (arm_feature(env, ARM_FEATURE_APPLE_SPTM) && arm_is_guarded(env)) {
+            env->gxf.sp0_guarded = env->xregs[31];
+        } else {
+            env->sp_el[0] = env->xregs[31];
+        }
     }
 }
 
@@ -622,7 +635,8 @@ static inline void aarch64_restore_sp(CPUARMState *env, int el)
             env->xregs[31] = env->sp_el[el];
         }
     } else {
-        env->xregs[31] = env->sp_el[0];
+        env->xregs[31] = arm_feature(env, ARM_FEATURE_APPLE_SPTM) && arm_is_guarded(env)
+                             ? env->gxf.sp0_guarded : env->sp_el[0];
     }
 }
 

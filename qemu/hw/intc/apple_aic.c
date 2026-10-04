@@ -72,6 +72,9 @@
 #define AIC_GLBCFG_WT_MASK (15)
 #define AIC_GLBCFG_WT_64MICRO (7)
 
+#define AIC_TIMEBASE_LOW  0x20
+#define AIC_TIMEBASE_HIGH 0x28
+
 #define REG_AIC_WHOAMI (0x2000)
 #define REG_AIC_IACK (0x2004)
 #define REG_AIC_IPI_SET (0x2008)
@@ -473,9 +476,9 @@ static uint64_t apple_aic_read(void *opaque, hwaddr addr, unsigned size)
         return val;
     }
     default:
-        if (addr == s->time_base + 0x20) {
+        if (addr == s->time_base + AIC_TIMEBASE_LOW) {
             return apple_aic_emulate_timer() & 0xFFFFFFFF;
-        } else if (addr == s->time_base + 0x28) {
+        } else if (addr == s->time_base + AIC_TIMEBASE_HIGH) {
             return (apple_aic_emulate_timer() >> 32) & 0xFFFFFFFF;
         } else {
             qemu_log_mask(LOG_UNIMP,
@@ -540,34 +543,76 @@ static void apple_aic_unrealize(DeviceState *dev)
     timer_free(s->timer);
 }
 
-SysBusDevice *apple_aic_create(uint32_t numCPU, AppleDTNode *node,
-                               AppleDTNode *timebase_node)
-{
-    DeviceState *dev;
-    AppleAICState *s;
-    AppleDTProp *prop;
-    hwaddr *reg;
+SysBusDevice* apple_aic_create(uint32_t     numCPU,
+                               AppleDTNode* node,
+                               AppleDTNode* timebase_node,
+                               hwaddr       io_base) {
+    DeviceState*       dev;
+    AppleAICState*     s;
+    const AppleDTProp* prop;
+    const AppleDTProp* reg = apple_dt_get_prop(node, "reg");
 
-    dev = qdev_new(TYPE_APPLE_AIC);
-    s = APPLE_AIC(dev);
+    uint64_t base, size, timer;
+    const unsigned timer_end = AIC_TIMEBASE_HIGH + sizeof(uint32_t);
 
-    s->phandle = apple_dt_get_prop_u32(node, "AAPL,phandle", &error_fatal);
+    if (!reg || reg->len < 2 * sizeof(uint64_t))
+        error_setg(&error_fatal, "AIC reg requires address and size cells");
 
-    prop = apple_dt_get_prop(node, "reg");
-    g_assert_nonnull(prop);
-    reg = (hwaddr *)prop->data;
-    s->base_size = reg[1];
+    base = ldq_le_p(reg->data);
+    size = ldq_le_p(reg->data + sizeof(uint64_t));
+    if (size < timer_end || size > UINT32_MAX || base > UINT64_MAX - io_base)
+        error_setg(&error_fatal, "Invalid AIC register window");
+
+    prop = timebase_node ? apple_dt_get_prop(timebase_node, "reg") : NULL;
+    if (!prop || prop->len < sizeof(uint64_t))
+        error_setg(&error_fatal, "AIC timebase requires a 64-bit address cell");
+
+    timer = ldq_le_p(prop->data);
+    /* A14 supplies a physical address. Compare both in arm-io coordinates. */
+    if (timer >= io_base + base)
+        timer -= io_base;
+    /*
+     * A11-A13 list the timer as an adjacent second range in AIC reg.
+     * Extend the MMIO view only for that explicit, contiguous range.
+     * On A14 the first range already includes the timer.
+     */
+    if (timer >= base                    &&
+        timer - base == size             &&
+        reg->len >= 4 * sizeof(uint64_t) &&
+        ldq_le_p(reg->data + 2 * sizeof(uint64_t)) == timer) {
+        uint64_t extra = ldq_le_p(reg->data + 3 * sizeof(uint64_t));
+
+        if (extra > UINT32_MAX - size)
+            error_setg(&error_fatal, "AIC timebase range is too large");
+
+        size += extra;
+    }
+
+    if (timer < base                             ||
+        timer - base > size - timer_end          ||
+        size - 1 > UINT64_MAX - (io_base + base) ||
+        (prop->len >= 2 * sizeof(uint64_t) &&
+         ldq_le_p(prop->data + sizeof(uint64_t)) < timer_end))
+        error_setg(&error_fatal, "AIC timebase is outside the register window");
 
     prop = apple_dt_get_prop(node, "ipid-mask");
-    g_assert_nonnull(prop);
-    s->numEIR = prop->len / 4;
-    s->numIRQ = s->numEIR * 32;
-    s->numCPU = numCPU;
+    if (!prop                        ||
+        !prop->len                   ||
+        prop->len % sizeof(uint32_t) ||
+        prop->len / sizeof(uint32_t) > UINT32_MAX / 32)
+        error_setg(&error_fatal,
+                   "AIC requires a nonempty ipid-mask of 32-bit cells in the device tree");
 
-    s->time_base = apple_dt_get_prop_u64(timebase_node, "reg", &error_fatal) -
-                   apple_dt_get_prop_u64(node, "reg", &error_fatal);
+    dev          = qdev_new(TYPE_APPLE_AIC);
+    s            = APPLE_AIC(dev);
+    s->phandle   = apple_dt_get_prop_u32(node, "AAPL,phandle", &error_fatal);
+    s->base_size = size;
+    s->time_base = timer - base;
+    s->numEIR    = prop->len / sizeof(uint32_t);
+    s->numIRQ    = s->numEIR * 32;
+    s->numCPU    = numCPU;
 
-    apple_dt_set_prop_u32(node, "#main-cpus", numCPU);
+    apple_dt_set_prop_u32(node, "#main-cpus",         numCPU);
     apple_dt_set_prop_u32(node, "#shared-timestamps", 0);
 
     return SYS_BUS_DEVICE(dev);

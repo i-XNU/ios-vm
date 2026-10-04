@@ -8175,8 +8175,9 @@ void define_one_arm_cp_reg(ARMCPU *cpu, const ARMCPRegInfo *r)
         /* Our private Apple Op1 encodings retain their declared EL1
          * access.
          */
-        bool apple = object_dynamic_cast(OBJECT(cpu), ARM_CPU_TYPE_NAME("apple-gxf")) &&
-                     r->opc0 == 3 && r->crn == 15;
+        bool apple = r->apple_impldef ||
+            (object_dynamic_cast(OBJECT(cpu), ARM_CPU_TYPE_NAME("apple-gxf"))
+            && r->opc0 == 3 && r->crn == 15);
         if (!apple && (r->access & ~mask)) {
             error_report(
                 "Invalid Op1/access combination for ARM register %s",
@@ -9587,6 +9588,9 @@ static void arm_cpu_do_interrupt_aarch64(CPUState *cs)
     switch (cs->exception_index) {
     case EXCP_GENTER:
         addr = env->gxf.gxf_enter_el[new_el];
+        if (arm_feature(env, ARM_FEATURE_APPLE_SPTM)) {
+            env->gxf.esr_gl[new_el] = env->exception.syndrome & 31;
+        }
         break;
     case EXCP_GPC:
         qemu_log_mask(CPU_LOG_INT, "...with MFAR 0x%" PRIx64 "\n",
@@ -9765,6 +9769,15 @@ static void arm_cpu_do_interrupt_aarch64(CPUState *cs)
             new_mode |= PSTATE_ALLINT;
         } else {
             new_mode &= ~PSTATE_ALLINT;
+        }
+    }
+
+    if (arm_feature(env, ARM_FEATURE_APPLE_SPTM)) {
+        env->gxf.aspsr_gl[new_el] = guarded;
+        env->gxf.current_guarded |= genter;
+        if (genter) {
+            /* Flush because guarded and normal EL0 share a QEMU MMU index. */
+            tlb_flush(cs);
         }
     }
 

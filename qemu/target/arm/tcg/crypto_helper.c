@@ -17,6 +17,10 @@
 #include "crypto/sm4.h"
 #include "helper.h"
 #include "vec_internal.h"
+#include "host/cpuinfo.h"
+#ifdef CPUINFO_SHA
+#include <immintrin.h>
+#endif
 
 union CRYPTO_STATE {
     uint8_t    bytes[16];
@@ -294,8 +298,59 @@ static uint32_t s1(uint32_t x)
     return ror32(x, 17) ^ ror32(x, 19) ^ (x >> 10);
 }
 
+#ifdef CPUINFO_SHA
+/*
+ * ARM supplies ABCD and EFGH in ascending lane order. SHA256RNDS2
+ * consumes ABEF and CDGH in descending order. Read all inputs before
+ * writing the result, since the instruction allows overlapping registers.
+ */
+static void __attribute__((target("sha,ssse3")))
+sha256h_accel(void *vd, const void *vn, const void *vm, bool second)
+{
+    __m128i abcd = _mm_loadu_si128(second ? vn : vd);
+    __m128i efgh = _mm_loadu_si128(second ? vd : vn);
+    __m128i wk = _mm_loadu_si128(vm);
+    __m128i abef = _mm_shuffle_epi32(_mm_unpacklo_epi64(abcd, efgh), 0x1b);
+    __m128i cdgh = _mm_shuffle_epi32(_mm_unpackhi_epi64(abcd, efgh), 0x1b);
+    __m128i result;
+
+    cdgh = _mm_sha256rnds2_epu32(cdgh, abef, wk);
+    abef = _mm_sha256rnds2_epu32(abef, cdgh, _mm_srli_si128(wk, 8));
+    result = second ? _mm_unpacklo_epi64(cdgh, abef)
+                    : _mm_unpackhi_epi64(cdgh, abef);
+    _mm_storeu_si128(vd, _mm_shuffle_epi32(result, 0x1b));
+}
+
+static void __attribute__((target("sha,ssse3")))
+sha256su0_accel(void *vd, const void *vm)
+{
+    __m128i d = _mm_loadu_si128(vd);
+    __m128i m = _mm_loadu_si128(vm);
+
+    _mm_storeu_si128(vd, _mm_sha256msg1_epu32(d, m));
+}
+
+static void __attribute__((target("sha,ssse3")))
+sha256su1_accel(void *vd, const void *vn, const void *vm)
+{
+    __m128i d = _mm_loadu_si128(vd);
+    __m128i n = _mm_loadu_si128(vn);
+    __m128i m = _mm_loadu_si128(vm);
+
+    d = _mm_add_epi32(d, _mm_alignr_epi8(m, n, 4));
+    _mm_storeu_si128(vd, _mm_sha256msg2_epu32(d, m));
+}
+#endif
+
 void HELPER(crypto_sha256h)(void *vd, void *vn, void *vm, uint32_t desc)
 {
+#ifdef CPUINFO_SHA
+    if (cpuinfo & CPUINFO_SHA) {
+        sha256h_accel(vd, vn, vm, false);
+        clear_tail_16(vd, desc);
+        return;
+    }
+#endif
     uint64_t *rd = vd;
     uint64_t *rn = vn;
     uint64_t *rm = vm;
@@ -331,6 +386,13 @@ void HELPER(crypto_sha256h)(void *vd, void *vn, void *vm, uint32_t desc)
 
 void HELPER(crypto_sha256h2)(void *vd, void *vn, void *vm, uint32_t desc)
 {
+#ifdef CPUINFO_SHA
+    if (cpuinfo & CPUINFO_SHA) {
+        sha256h_accel(vd, vn, vm, true);
+        clear_tail_16(vd, desc);
+        return;
+    }
+#endif
     uint64_t *rd = vd;
     uint64_t *rn = vn;
     uint64_t *rm = vm;
@@ -358,6 +420,13 @@ void HELPER(crypto_sha256h2)(void *vd, void *vn, void *vm, uint32_t desc)
 
 void HELPER(crypto_sha256su0)(void *vd, void *vm, uint32_t desc)
 {
+#ifdef CPUINFO_SHA
+    if (cpuinfo & CPUINFO_SHA) {
+        sha256su0_accel(vd, vm);
+        clear_tail_16(vd, desc);
+        return;
+    }
+#endif
     uint64_t *rd = vd;
     uint64_t *rm = vm;
     union CRYPTO_STATE d = { .l = { rd[0], rd[1] } };
@@ -376,6 +445,13 @@ void HELPER(crypto_sha256su0)(void *vd, void *vm, uint32_t desc)
 
 void HELPER(crypto_sha256su1)(void *vd, void *vn, void *vm, uint32_t desc)
 {
+#ifdef CPUINFO_SHA
+    if (cpuinfo & CPUINFO_SHA) {
+        sha256su1_accel(vd, vn, vm);
+        clear_tail_16(vd, desc);
+        return;
+    }
+#endif
     uint64_t *rd = vd;
     uint64_t *rn = vn;
     uint64_t *rm = vm;

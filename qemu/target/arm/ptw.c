@@ -770,17 +770,30 @@ static bool S1_ptw_translate(CPUARMState *env, S1Translate *ptw,
     } else {
 #ifdef CONFIG_TCG
         CPUTLBEntryFull *full;
-        int flags;
+        CPUState *cs = env_cpu(env);
+        int idx = arm_to_core_mmu_idx(s2_mmu_idx);
+        const CPUTLBDescFast *fast = cpu_tlb_fast(cs, idx);
+        uintptr_t slot = (addr >> TARGET_PAGE_BITS) &
+                         (fast->mask >> CPU_TLB_ENTRY_BITS);
+        const CPUTLBEntry *entry = &fast->table[slot];
 
-        env->tlb_fi = fi;
-        flags = probe_access_full_mmu(env, addr, 0, MMU_DATA_LOAD,
-                                      arm_to_core_mmu_idx(s2_mmu_idx),
-                                      &ptw->out_host, &full);
-        env->tlb_fi = NULL;
+        /* Reuse only a flag-free load in the current walk regime. */
+        if (likely(qatomic_read(&entry->addr_read) ==
+                   (addr & TARGET_PAGE_MASK))) {
+            full = &cs->neg.tlb.d[idx].fulltlb[slot];
+            ptw->out_host = (void *)((uintptr_t)addr + entry->addend);
+        } else {
+            int flags;
 
-        if (unlikely(flags & TLB_INVALID_MASK)) {
-            goto fail;
+            env->tlb_fi = fi;
+            flags = probe_access_full_mmu(env, addr, 0, MMU_DATA_LOAD,
+                                          idx, &ptw->out_host, &full);
+            if (unlikely(flags & TLB_INVALID_MASK)) {
+                env->tlb_fi = NULL;
+                goto fail;
+            }
         }
+        env->tlb_fi = NULL;
         ptw->out_phys = full->phys_addr | (addr & ~TARGET_PAGE_MASK);
         ptw->out_rw = full->prot & PAGE_WRITE;
         pte_attrs = full->extra.arm.pte_attrs;
@@ -1145,19 +1158,23 @@ static int simple_ap_to_rw_prot(CPUARMState *env, ARMMMUIdx mmu_idx, int ap)
 }
 
 
-/* Translate section/page attributes to page
- * R/W/X protection flags.
+/* Translate page attributes to R/W/X flags using APRR or SPRR.
+ * @el:      Exception level whose permissions to evaluate
  *
  * @env:     CPUARMState
  * @ap:      The 2-bit simple AP (AP[2:1])
  * @xn:      XN (execute-never) bits
  * @pxn:     PXN (privileged-execute-never) bits
- * @guarded: TRUE if accessing from GXF
+ * @guarded: Evaluate the guarded SPRR permissions if true
  */
 static inline int
-pte_to_sprr_prot_is_guarded(CPUARMState *env, int ap, int xn, int pxn, bool guarded)
+pte_to_sprr_prot_for_el(CPUARMState *env,
+                        int ap,
+                        int xn,
+                        int pxn,
+                        bool guarded,
+                        int el)
 {
-    int el;
     int sprr_idx;
     uint64_t sprr_perm;
     int attr;
@@ -1167,11 +1184,22 @@ pte_to_sprr_prot_is_guarded(CPUARMState *env, int ap, int xn, int pxn, bool guar
         return PAGE_READ | PAGE_WRITE | PAGE_EXEC;
     }
 
-    el = arm_current_el(env);
-    assert(el < 2);
+    assert(el < 2 || (el == 2 && arm_feature(env, ARM_FEATURE_APPLE_SPTM)));
+
+    if (arm_feature(env, ARM_FEATURE_APRR)) {
+        int index = ((ap << 2) | (pxn << 1) | xn) & 0xf;
+        int permissions = APRR_EXTRACT_IDX_ATTR(env->aprr[el], index);
+
+        if (env->aprr[2] & (1u << index))
+            permissions &= ~APRR_EXTRACT_IDX_ATTR(env->aprr[3], index);
+
+        return ((permissions & APRR_ATTR_R) ? PAGE_READ : 0) |
+               ((permissions & APRR_ATTR_W) ? PAGE_WRITE : 0) |
+               ((permissions & APRR_ATTR_X) ? PAGE_EXEC : 0);
+    }
 
     sprr_idx = ((ap << 2) | (xn << 1) | pxn) & 0xf;
-    sprr_perm = env->sprr.sprr_el_br_el1[el][el];
+    sprr_perm = env->sprr.sprr_el_br_el1[el][el == 0 ? 0 : 1];
 
     attr = SPRR_EXTRACT_IDX_ATTR(sprr_perm, sprr_idx);
     prot = 0;
@@ -1234,7 +1262,8 @@ pte_to_sprr_prot_is_guarded(CPUARMState *env, int ap, int xn, int pxn, bool guar
 static inline int
 pte_to_sprr_prot(CPUARMState *env, int ap, int xn, int pxn)
 {
-    return pte_to_sprr_prot_is_guarded(env, ap, xn, pxn, arm_is_guarded(env));
+    return pte_to_sprr_prot_for_el(env, ap, xn, pxn,
+                                   arm_is_guarded(env), arm_current_el(env));
 }
 
 static bool get_phys_addr_v5(CPUARMState *env, S1Translate *ptw,
@@ -1636,15 +1665,17 @@ static int get_S1prot(CPUARMState *env, ARMMMUIdx mmu_idx, bool is_aa64,
     } else {
         /*
          * PAN controls can forbid data accesses but don't affect insn fetch.
-         * Plain PAN forbids data accesses if EL0 has data permissions;
-         * PAN3 forbids data accesses if EL0 has either data or exec perms.
-         * Note that for AArch64 the 'user can exec' case is exactly !xn.
+         * PAN checks EL0 data permissions. With PAN3 and EPAN, an EL0
+         * execute permission also counts. The SPTM path with SPRR folds
+         * that check into user_rw before calling this function.
          * We make the IMPDEF choices that SCR_EL3.SIF and Realm EL2&0
          * do not affect EPAN.
          */
         if (user_rw && regime_is_pan(mmu_idx)) {
             prot_rw = 0;
-        } else if (cpu_isar_feature(aa64_pan3, cpu) && is_aa64 &&
+        } else if ((!arm_feature(env, ARM_FEATURE_APPLE_SPTM) ||
+                    !arm_is_sprr_enabled(env)) &&
+                     cpu_isar_feature(aa64_pan3, cpu) && is_aa64 &&
                    regime_is_pan(mmu_idx) &&
                    (regime_sctlr(env, mmu_idx) & SCTLR_EPAN) && !xn) {
             prot_rw = 0;
@@ -2387,7 +2418,8 @@ static bool get_phys_addr_lpae(CPUARMState *env, S1Translate *ptw,
      * except NSTable (which we have already handled).
      */
     attrs = new_descriptor & (MAKE_64BIT_MASK(2, 10) | MAKE_64BIT_MASK(50, 14));
-    if (!param.hpd) {
+    if (!param.hpd && !(arm_feature(env, ARM_FEATURE_APPLE_SPTM) &&
+                        arm_is_sprr_enabled(env))) {
         attrs |= extract64(tableattrs, 0, 2) << 53;     /* XN, PXN */
         /*
          * The sense of AP[1] vs APTable[0] is reversed, as APTable[0] == 1
@@ -2533,11 +2565,43 @@ static bool get_phys_addr_lpae(CPUARMState *env, S1Translate *ptw,
             user_rw = simple_ap_to_rw_prot_is_user(ap, true);
             prot_rw = simple_ap_to_rw_prot_is_user(ap, false);
             if (arm_is_sprr_enabled(env)) {
-                prot = pte_to_sprr_prot(env, ap, xn, pxn);
+                if (arm_feature(env, ARM_FEATURE_APPLE_SPTM)) {
+                    /* AP, XN and PXN select an SPRR entry. Use its EL0
+                     * permissions for the PAN check. */
+                    int user_prot =
+                        pte_to_sprr_prot_for_el(env, ap, xn, pxn,
+                                                arm_is_guarded(env), 0);
+                    user_rw = user_prot & (PAGE_READ | PAGE_WRITE);
+                    if (cpu_isar_feature(aa64_pan3, cpu) &&
+                        (regime_sctlr(env, mmu_idx) & SCTLR_EPAN) &&
+                        (user_prot & PAGE_EXEC)) {
+                        user_rw |= PAGE_READ;
+                    }
+                }
+                int rights = pte_to_sprr_prot(env, ap, xn, pxn);
+                prot = get_S1prot(env,
+                                  mmu_idx,
+                                  aarch64,
+                                  user_rw,
+                                  rights & (PAGE_READ | PAGE_WRITE),
+                                  !(rights & PAGE_EXEC), !(rights & PAGE_EXEC),
+                                  ptw->in_space, out_space);
+                if (arm_feature(env, ARM_FEATURE_APPLE_SPTM) && !param.hpd) {
+                    bool user = regime_is_user(mmu_idx);
+
+                    if (user && (tableattrs & (1 << 2)))
+                        prot &= ~(PAGE_READ | PAGE_WRITE);
+                    if (tableattrs & (1 << 3))
+                        prot &= ~PAGE_WRITE;
+                    if (tableattrs & (user ? 2 : 1))
+                        prot &= ~PAGE_EXEC;
+
+                }
                 if (access_type == MMU_INST_FETCH && !(prot & PAGE_EXEC) &&
                     !arm_is_guarded(env) &&
-                    (pte_to_sprr_prot_is_guarded(env, ap, xn, pxn, true) &
-                     PAGE_EXEC)) {
+                    (pte_to_sprr_prot_for_el(env, ap, xn, pxn,
+                                             true, arm_current_el(env)) &
+                                                                PAGE_EXEC)) {
                     fi->type = ARMFault_GXF_Abort;
                     fi->level = level;
                     return true;

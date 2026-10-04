@@ -16,6 +16,7 @@
  * You should have received a copy of the GNU Lesser General Public
  * License along with this library; if not, see <http://www.gnu.org/licenses/>.
  */
+DEF_HELPER_FLAGS_1(lookup_tb_a64, TCG_CALL_NO_WG_SE, cptr, env)
 DEF_HELPER_FLAGS_2(udiv64, TCG_CALL_NO_RWG_SE, i64, i64, i64)
 DEF_HELPER_FLAGS_2(sdiv64, TCG_CALL_NO_RWG_SE, s64, s64, s64)
 DEF_HELPER_FLAGS_1(rbit64, TCG_CALL_NO_RWG_SE, i64, i64)
@@ -163,3 +164,6 @@ DEF_HELPER_2(exception_return, void, env, i64)
 DEF_HELPER_1(gexit, void, env)
 DEF_HELPER_FLAGS_3(wkdmc, TCG_CALL_NO_WG, i64, env, i64, i64)
 DEF_HELPER_FLAGS_3(wkdmd, TCG_CALL_NO_WG, i64, env, i64, i64)
+
+DEF_HELPER_FLAGS_4(checked_pointer, TCG_CALL_NO_RWG_SE, i64, i64, i64, i64, i32)
+DEF_HELPER_5(pauth2, i64, env, i64, i64, i64, i32)

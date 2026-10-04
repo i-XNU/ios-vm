@@ -397,6 +397,21 @@ void apple_boot_setup_bootargs(uint32_t build_version, AddressSpace *as,
                                vaddr dtb_size, AppleVideoArgs *video_args,
                                const char *cmdline, hwaddr mem_size_actual);
 
+typedef enum IPhoneNvramLayout {
+    IPHONE_NVRAM_COMMON, /* A14 */
+    IPHONE_NVRAM_BANKED, /* A15 and A16 */
+    IPHONE_NVRAM_SPTM,   /* Banked, with an explicit current bank */
+} IPhoneNvramLayout;
+
+void iphone_dt_set_nvram(AppleDTNode *chosen, IPhoneNvramLayout layout);
+
+void apple_boot_set_range(AppleDTNode *node, const char *name,
+                          uint64_t address, uint64_t size);
+void apple_boot_write(AddressSpace *as, hwaddr address, const void *data,
+                      hwaddr size, const char *what);
+
+uint64_t apple_boot_thread_pc(const uint8_t *cmd, uint32_t length);
+
 void apple_boot_allocate_segment_records(AppleDTNode *memory_map,
                                          MachoHeader64 *header);
 
@@ -419,5 +434,9 @@ uint8_t *apple_boot_load_trustcache_file(const char *filename, uint64_t *size);
 
 void apple_boot_load_ramdisk(const char *filename, AddressSpace *as, hwaddr pa,
                              uint64_t *size);
+
+/* Load into contiguous RAM below end (exclusive). Return the byte count. */
+uint64_t apple_boot_load_ramdisk_direct(const char *filename, AddressSpace *as,
+                                       hwaddr pa, hwaddr end);
 
 #endif /* HW_ARM_APPLE_SILICON_BOOT_H */

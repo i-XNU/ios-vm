@@ -13,6 +13,8 @@
 #include "exec/translation-block.h"
 #include "accel/tcg/cpu-ops.h"
 #include "cpregs.h"
+#include "helper-a64.h"
+#include "accel/tcg/internal-common.h"
 
 static inline bool fgt_svc(CPUARMState *env, int el)
 {
@@ -358,13 +360,14 @@ static CPUARMTBFlags rebuild_hflags_a64(CPUARMState *env, int el, int fp_el,
         DP_TBFLAG_ANY(flags, BE_DATA, 1);
     }
 
+    DP_TBFLAG_A64(flags, APPLE_GUARDED, arm_is_guarded(env));
     if (cpu_isar_feature(aa64_pauth, env_archcpu(env)) &&
         !cpu_isar_feature(aa64_pauth_noop, env_archcpu(env))) {
         /*
-         * In order to save space in flags, we record only whether
-         * pauth is "inactive", meaning all insns are implemented as
-         * a nop, or "active" when some action must be performed.
-         * The decision of which action to take is left to a helper.
+         * Record whether pointer authentication is active for
+         * this block. The helper checks the individual key when needed.
+         * A combined return still branches when authentication is
+         * inactive.
          */
         if ((sctlr & (SCTLR_EnIA | SCTLR_EnIB | SCTLR_EnDA | SCTLR_EnDB)) ||
             (el > 0 && (env->cp15.apctl_el1 & APCTL_AppleMode))) {
@@ -678,7 +681,8 @@ static bool mve_no_pred(CPUARMState *env)
     return true;
 }
 
-TCGTBCPUState arm_get_tb_cpu_state(CPUState *cs)
+static inline QEMU_ALWAYS_INLINE
+TCGTBCPUState get_tb_cpu_state(CPUState *cs)
 {
     CPUARMState *env = cpu_env(cs);
     CPUARMTBFlags flags;
@@ -753,4 +757,33 @@ TCGTBCPUState arm_get_tb_cpu_state(CPUState *cs)
         .flags = flags.flags,
         .cs_base = flags.flags2,
     };
+}
+
+TCGTBCPUState arm_get_tb_cpu_state(CPUState *cs)
+{
+    return get_tb_cpu_state(cs);
+}
+
+const void *HELPER(lookup_tb_a64)(CPUARMState *env)
+{
+    CPUState *cs = env_cpu(env);
+    TCGTBCPUState s;
+    TranslationBlock *tb;
+
+    /*
+     * Use the generic helper outside AArch64, with breakpoints, or
+     * when CPU state or execution logging is enabled.
+     */
+    if (unlikely(!EX_TBFLAG_ANY(env->hflags, AARCH64_STATE) ||
+                 !QTAILQ_EMPTY(&cs->breakpoints) ||
+                 qemu_loglevel_mask(CPU_LOG_TB_CPU | CPU_LOG_EXEC))) {
+        return helper_lookup_tb_ptr(env);
+    }
+
+    /* A miss can do I/O during the page table walk. */
+    cs->neg.can_do_io = true;
+    s = get_tb_cpu_state(cs);
+    s.cflags = curr_cflags(cs);
+    tb = tb_lookup(cs, s);
+    return tb ? tb->tc.ptr : tcg_code_gen_epilogue;
 }

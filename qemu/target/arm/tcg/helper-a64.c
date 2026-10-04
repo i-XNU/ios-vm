@@ -18,6 +18,9 @@
  */
 
 #include "qemu/osdep.h"
+#ifndef CONFIG_USER_ONLY
+#include "exec/cputlb.h"
+#endif
 #include "WKdm.h"
 #include "qemu/units.h"
 #include "cpu.h"
@@ -626,7 +629,8 @@ void HELPER(exception_return)(CPUARMState *env, uint64_t new_pc)
     ARMCPU *cpu = env_archcpu(env);
     int cur_el = arm_current_el(env);
     unsigned int spsr_idx = aarch64_banked_spsr_index(cur_el);
-    uint64_t spsr = env->banked_spsr[spsr_idx];
+    uint64_t spsr = arm_is_guarded(env) ? env->gxf.spsr_gl[cur_el]
+                                        : env->banked_spsr[spsr_idx];
     int new_el;
     bool return_to_aa64 = (spsr & PSTATE_nRW) == 0;
 
@@ -1743,11 +1747,24 @@ static bool is_guarded_page(CPUARMState *env, vaddr addr, uintptr_t ra)
 #ifdef CONFIG_USER_ONLY
     return page_get_flags(addr) & PAGE_BTI;
 #else
+    int flags;
     CPUTLBEntryFull *full;
     void *host;
-    int mmu_idx = cpu_mmu_index(env_cpu(env), true);
-    int flags = probe_access_full(env, addr, 0, MMU_INST_FETCH, mmu_idx,
-                                  false, &host, &full, ra);
+    CPUState *cs               = env_cpu(env);
+    int mmu_idx                = arm_env_mmu_index(env);
+    const CPUTLBDescFast *fast = cpu_tlb_fast(cs, mmu_idx);
+
+    uintptr_t slot = (addr >> TARGET_PAGE_BITS) &
+                     (fast->mask >> CPU_TLB_ENTRY_BITS);
+
+    /* Use the cached guard bit directly on a flag free fetch hit. */
+    if (likely(qatomic_read(&fast->table[slot].addr_code) ==
+               (addr & TARGET_PAGE_MASK))) {
+        return cs->neg.tlb.d[mmu_idx].fulltlb[slot].extra.arm.guarded;
+    }
+
+    flags = probe_access_full(env, addr, 0, MMU_INST_FETCH, mmu_idx,
+                              false, &host, &full, ra);
 
     assert(!(flags & TLB_INVALID_MASK));
     return full->extra.arm.guarded;
@@ -1796,6 +1813,12 @@ void HELPER(gexit)(CPUARMState *env)
     }
 
     env->gxf.gxf_status_el[cur_el] &= ~1;
+    if (arm_feature(env, ARM_FEATURE_APPLE_SPTM)) {
+        env->gxf.current_guarded = env->gxf.aspsr_gl[cur_el] & 1;
+#ifndef CONFIG_USER_ONLY
+        tlb_flush(env_cpu(env));
+#endif
+    }
     aarch64_restore_sp(env, cur_el);
     env->pc = env->gxf.elr_gl[cur_el];
     helper_rebuild_hflags_a64(env, cur_el);
@@ -1903,4 +1926,30 @@ uint64_t HELPER(wkdmd)(CPUARMState *env, uint64_t vaddr_in, uint64_t vaddr_out)
     }
 
     return 0x3000;
+}
+
+/* Keep the tag. Poison bit 54 if the top byte changes, the base
+ * is already poisoned, or the signed product overflows. */
+uint64_t HELPER(checked_pointer)(uint64_t base,
+                                 uint64_t x,
+                                 uint64_t y,
+                                 uint32_t operation) {
+    bool product_overflow  = false;
+    uint64_t low = x, high = 0;
+
+    if (operation & 2) {
+        muls64(&low, &high, x, y);
+        product_overflow = high != (uint64_t)((int64_t)low >> 63);
+    }
+
+    uint64_t result = operation & 1 ? base - low : base + low;
+
+    if (((base ^ result) >> 56)                            ||
+        (extract64(base, 55, 1) != extract64(base, 54, 1)) ||
+        product_overflow) {
+        result = deposit64(result, 55, 9, extract64(base, 55, 9));
+        result = deposit64(result, 54, 1, !extract64(base, 55, 1));
+    }
+
+    return result;
 }

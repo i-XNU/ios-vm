@@ -276,6 +276,10 @@ typedef struct CPUArchState {
     /* Regs for current mode.  */
     uint32_t regs[16];
 
+    /* A11/A12 APRR tables and per-index masks. Keep these after regs
+     * because the register code reserves field offset zero. */
+    uint64_t aprr[4];
+
     /* 32/64 switch only happens when taking and returning from
      * exceptions so the overlap semantics are taken care of then
      * instead of having a complicated union.
@@ -618,6 +622,9 @@ typedef struct CPUArchState {
     } cp15;
 
     struct {
+        /* SPTM preserves guarded state across exception levels. */
+        bool     current_guarded;
+        uint64_t sp0_guarded;
         uint64_t gxf_config_el[4];
         uint64_t gxf_enter_el[4];
         uint64_t gxf_status_el[4];
@@ -992,6 +999,10 @@ struct ArchCPU {
 
     CPUARMState env;
 
+    /* Optional board register model, installed before GDB/migration lists. */
+    void (*register_board_regs)(ARMCPU *cpu, void *opaque);
+    void *board_regs_opaque;
+
     /* Coprocessor information */
     GHashTable *cp_regs;
     /* For marshalling (mostly coprocessor) register state between the
@@ -1044,6 +1055,18 @@ struct ArchCPU {
     /* MemoryRegion to use for allocation tag accesses */
     MemoryRegion *tag_memory;
     MemoryRegion *secure_tag_memory;
+
+    /*
+     * Optional non-secure tag RAM window, in tag space bytes. The board
+     * may set this only for a fixed, contiguous mapping that cannot be
+     * overlaid, unplugged or resized during the lifetime of the CPU.
+     * A zero size leaves all accesses on the address-space path.
+     */
+    struct {
+        hwaddr base;
+        hwaddr size;
+        uint8_t *host;
+    } fixed_tag_ram;
 
     /* For v8M, pointer to the IDAU interface provided by board/SoC */
     Object *idau;
@@ -2244,6 +2267,9 @@ enum arm_features {
     ARM_FEATURE_CBAR_RO, /* has cp15 CBAR and it is read-only */
     ARM_FEATURE_EL2, /* has EL2 Virtualization support */
     ARM_FEATURE_GXF,
+    ARM_FEATURE_APRR, /* A11/A12 permission tables without GXF. */
+    ARM_FEATURE_APPLE_SPTM, /* Monitor board register/state model. */
+    ARM_FEATURE_APPLE_T8140, /* T8140 and newer monitor features. */
     ARM_FEATURE_EL3, /* has EL3 Secure monitor support */
     ARM_FEATURE_THUMB_DSP, /* DSP insns supported in the Thumb encodings */
     ARM_FEATURE_PMU, /* has PMU support */
@@ -2550,12 +2576,12 @@ FIELD(TBFLAG_ANY, BE_DATA, 3, 1)
 /* Inferno guarded regimes use core indexes 22..28. */
 FIELD(TBFLAG_ANY, MMUIDX, 4, 5)
 /* Target EL if we take a floating-point-disabled exception */
-FIELD(TBFLAG_ANY, FPEXC_EL, 8, 2)
+FIELD(TBFLAG_ANY, FPEXC_EL, 9, 2)
 /* Memory operations require alignment: SCTLR_ELx.A or CCR.UNALIGN_TRP */
-FIELD(TBFLAG_ANY, ALIGN_MEM, 10, 1)
-FIELD(TBFLAG_ANY, PSTATE__IL, 11, 1)
-FIELD(TBFLAG_ANY, FGT_ACTIVE, 12, 1)
-FIELD(TBFLAG_ANY, FGT_SVC, 13, 1)
+FIELD(TBFLAG_ANY, ALIGN_MEM, 11, 1)
+FIELD(TBFLAG_ANY, PSTATE__IL, 12, 1)
+FIELD(TBFLAG_ANY, FGT_ACTIVE, 13, 1)
+FIELD(TBFLAG_ANY, FGT_SVC, 14, 1)
 
 /*
  * Bit usage when in AArch32 state, both A- and M-profile.
@@ -2642,6 +2668,7 @@ FIELD(TBFLAG_A64, FPMR_EL, 45, 2)
 FIELD(TBFLAG_A64, MTE_STORE_ONLY, 47, 1)
 FIELD(TBFLAG_A64, MTE0_STORE_ONLY, 48, 1)
 FIELD(TBFLAG_A64, MTX, 49, 2)
+FIELD(TBFLAG_A64, APPLE_GUARDED, 51, 1)
 
 /*
  * Helpers for using the above. Note that only the A64 accessors use

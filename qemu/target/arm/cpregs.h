@@ -924,6 +924,13 @@ typedef void CPResetFn(CPUARMState *env, const ARMCPRegInfo *ri);
 
 /* Definition of an ARM coprocessor register */
 struct ARMCPRegInfo {
+    /* Stable board owned callback context. Native VHE aliases use their
+     * architectural redirection keys and never consume this pointer. */
+    void *opaque;
+    /* Apple implementation defined encodings repurpose Op1. The declared
+     * access bits remain authoritative. Generic architectural encodings
+     * must still satisfy their normal Op1/EL constraint. */
+    bool apple_impldef;
     /* Name of register (useful mainly for debugging, need not be unique) */
     const char *name;
     /*
@@ -1055,6 +1062,15 @@ struct ARMCPRegInfo {
 
 void define_one_arm_cp_reg(ARMCPU *cpu, const ARMCPRegInfo *regs);
 void define_arm_cp_regs_len(ARMCPU *cpu, const ARMCPRegInfo *regs, size_t len);
+
+/* The caller must keep opaque valid for the registered callbacks. */
+static inline void define_one_arm_cp_reg_with_opaque(ARMCPU*            cpu,
+                                                    const ARMCPRegInfo* reg,
+                                                    void* opaque) {
+    ARMCPRegInfo copy = *reg;
+    copy.opaque = opaque;
+    define_one_arm_cp_reg(cpu, &copy);
+}
 
 #define define_arm_cp_regs(CPU, REGS)                           \
     do {                                                        \

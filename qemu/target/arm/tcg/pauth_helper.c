@@ -329,12 +329,52 @@ static uint64_t pauth_computepac(CPUARMState *env, uint64_t data,
     }
 }
 
+/*
+ * The A64 translation block records the current MMU index, including
+ * PAN and guarded regimes. Convert it to a stage1 index. Each operation
+ * reads the TCR, keys and trap controls it needs from the current
+ * CPU state.
+ */
+static inline ARMMMUIdx pauth_stage1_idx(CPUARMState *env) {
+    ARMMMUIdx idx = core_to_aa64_mmu_idx(arm_env_mmu_index(env));
+
+    return stage_1_mmu_idx(idx);
+}
+
+/*
+ * Pointer operations only consume TSZ, TBI and MTX. In a two range
+ * regime, TSZ in [16, 39] needs no clamping for any granule or feature
+ * set. Use the full decoder for other widths and single range regimes.
+ * Always read the current TCR, including the instruction TBI override.
+ */
+static inline ARMVAParameters pauth_va_params(CPUARMState* env,
+                                              uint64_t     ptr,
+                                              ARMMMUIdx    idx,
+                                              bool         data) {
+    if (likely(regime_has_2_ranges(idx))) {
+        uint64_t tcr = regime_tcr(env, idx);
+        unsigned sel = extract64(ptr, 55, 1);
+        unsigned tsz = extract64(tcr, 16 * sel, 6);
+
+        if (likely(tsz >= 16 && tsz <= 39)) {
+            return (ARMVAParameters) {
+                .tsz = tsz,
+                .tbi = extract64(tcr, 37 + sel, 1) &&
+                       (data || !extract64(tcr, 51 + sel, 1)),
+                .mtx = extract64(tcr, 60 + sel, 1) &&
+                       cpu_isar_feature(aa64_mte_mtx, env_archcpu(env)),
+            };
+        }
+    }
+    return aa64_va_parameters(env, ptr, idx, data, false);
+}
+
 static uint64_t pauth_addpac(CPUARMState *env, uint64_t ptr, uint64_t modifier,
                              ARMPACKey *key, bool data)
 {
     ARMCPU *cpu = env_archcpu(env);
-    ARMMMUIdx mmu_idx = arm_stage1_mmu_idx(env);
-    ARMVAParameters param = aa64_va_parameters(env, ptr, mmu_idx, data, false);
+    ARMMMUIdx mmu_idx = pauth_stage1_idx(env);
+    ARMVAParameters param = pauth_va_params(env, ptr, mmu_idx, data);
     ARMPauthFeature pauth_feature = cpu_isar_feature(pauth_feature, cpu);
     uint64_t pac, ext_ptr, ext, test;
     int bot_bit, top_bit;
@@ -427,8 +467,8 @@ static uint64_t pauth_auth(CPUARMState *env, uint64_t ptr, uint64_t modifier,
                            uintptr_t ra, bool is_combined)
 {
     ARMCPU *cpu = env_archcpu(env);
-    ARMMMUIdx mmu_idx = arm_stage1_mmu_idx(env);
-    ARMVAParameters param = aa64_va_parameters(env, ptr, mmu_idx, data, false);
+    ARMMMUIdx mmu_idx = pauth_stage1_idx(env);
+    ARMVAParameters param = pauth_va_params(env, ptr, mmu_idx, data);
     ARMPauthFeature pauth_feature = cpu_isar_feature(pauth_feature, cpu);
     int bot_bit, top_bit;
     uint64_t pac, orig_ptr, cmp_mask;
@@ -470,8 +510,8 @@ static uint64_t pauth_auth(CPUARMState *env, uint64_t ptr, uint64_t modifier,
 
 static uint64_t pauth_strip(CPUARMState *env, uint64_t ptr, bool data)
 {
-    ARMMMUIdx mmu_idx = arm_stage1_mmu_idx(env);
-    ARMVAParameters param = aa64_va_parameters(env, ptr, mmu_idx, data, false);
+    ARMMMUIdx mmu_idx     = pauth_stage1_idx(env);
+    ARMVAParameters param = pauth_va_params(env, ptr, mmu_idx, data);
 
     return pauth_original_ptr(ptr, param);
 }
@@ -651,4 +691,40 @@ uint64_t HELPER(xpaci)(CPUARMState *env, uint64_t a)
 uint64_t HELPER(xpacd)(CPUARMState *env, uint64_t a)
 {
     return pauth_strip(env, a, true);
+}
+
+/* For the two modifier instructions, combine both operands with a
+ * fixed domain tag before calling the existing signing or authentication
+ * helper. The caller supplies the key selector and operation flags.
+ */
+uint64_t HELPER(pauth2)(CPUARMState* env,
+                        uint64_t pointer,
+                        uint64_t first,
+                        uint64_t second,
+                        uint32_t flags) {
+    bool key_b        = flags & 1;
+    bool authenticate = flags & 2;
+    bool combined     = flags & 4;
+    int el            = arm_current_el(env);
+    ARMPACKey* key    = key_b ? &env->keys.apib : &env->keys.apia;
+    uint32_t enable   = key_b ? SCTLR_EnIB : SCTLR_EnIA;
+
+    if (!pauth_key_enabled(env, el, enable))
+        return pointer;
+
+    pauth_check_trap(env, el, GETPC());
+
+    uint64_t modifier = qemu_xxhash64_4(first, second, 0x50415554485f4c52ULL, 0);
+
+    if (authenticate)
+        return pauth_auth(env,
+                          pointer,
+                          modifier,
+                          key,
+                          false,
+                          key_b,
+                          GETPC(),
+                          combined);
+
+    return pauth_addpac(env, pointer, modifier, key, false);
 }

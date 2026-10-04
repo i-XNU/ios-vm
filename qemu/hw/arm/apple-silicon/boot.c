@@ -19,7 +19,9 @@
  */
 
 #include "qemu/osdep.h"
+#include <zlib.h>
 #include "qemu/bswap.h"
+#include "qemu/units.h"
 #include "crypto/hash.h"
 #include "hw/arm/apple-silicon/boot.h"
 #include "hw/arm/apple-silicon/dt.h"
@@ -29,6 +31,7 @@
 #include "qemu/error-report.h"
 #include "qemu/guest-random.h"
 #include "system/memory.h"
+#include "system/memory_cached.h"
 #include "img4.h"
 #include "lzfse.h"
 #include "lzss.h"
@@ -332,14 +335,15 @@ static void apple_boot_process_dt_node(AppleDTNode *node, AppleDTNode *parent)
 }
 
 /*
- * @param payload_type must be at least 4 bytes long
+ * payload_type must have room for the four-byte IM4P type.
+ *
+ * Takes ownership of `file_data`. For an unwrapped input, ownership passes
+ * straight back to the caller via `*data`. Wrapped inputs are decoded here.
  */
-static void extract_im4p_payload(const char *filename, char *payload_type,
-                                 uint8_t **data, uint32_t *length,
-                                 uint8_t **secure_monitor)
+static void decode_im4p_payload(const char *filename, uint8_t *file_data,
+                                gsize fsize, char *payload_type, uint8_t **data,
+                                uint32_t *length, uint8_t **secure_monitor)
 {
-    uint8_t *file_data;
-    gsize fsize;
     char errorDescription[ASN1_MAX_ERROR_DESCRIPTION_SIZE];
     asn1_node img4_definitions = NULL;
     asn1_node img4;
@@ -348,11 +352,6 @@ static void extract_im4p_payload(const char *filename, char *payload_type,
     char description[128];
     int len;
     uint8_t *payload_data;
-
-    if (!g_file_get_contents(filename, (gchar **)&file_data, &fsize, NULL)) {
-        error_setg(&error_fatal, "file read for `%s` failed", filename);
-        return;
-    }
 
     if (asn1_array2tree(img4_definitions_array, &img4_definitions,
                         errorDescription) != ASN1_SUCCESS) {
@@ -485,6 +484,23 @@ static void extract_im4p_payload(const char *filename, char *payload_type,
     *length = len;
 }
 
+static void extract_im4p_payload(const char* filename,
+                                 char*       payload_type,
+                                 uint8_t**   data,
+                                 uint32_t*   length,
+                                 uint8_t**   secure_monitor) {
+    uint8_t* file_data;
+    gsize    fsize;
+
+    if (!g_file_get_contents(filename, (gchar**)&file_data, &fsize, NULL)) {
+        error_setg(&error_fatal, "file read for `%s` failed", filename);
+        return;
+    }
+
+    decode_im4p_payload(filename, file_data, fsize, payload_type,
+                        data, length, secure_monitor);
+}
+
 AppleDTNode *apple_boot_load_dt_file(const char *filename)
 {
     AppleDTNode *root = NULL;
@@ -615,6 +631,79 @@ void apple_boot_populate_dt(AppleDTNode *root, AppleBootInfo *info,
     info->device_tree_size = ROUND_UP_16K(apple_dt_finalise(root));
 }
 
+enum {
+    CHRP_BLOCK_SIZE        = 16,
+    NVRAM_BANK_HEADER_SIZE = 2 * CHRP_BLOCK_SIZE,
+    NVRAM_CHECKSUM_OFFSET  = CHRP_BLOCK_SIZE,
+};
+
+/* The CHRP length includes the header. Each partition starts as zero filled. */
+static void chrp_header(uint8_t*    header,
+                        uint8_t     signature,
+                        size_t      bytes,
+                        const char* name) {
+    unsigned sum = signature;
+
+    header[0] = signature;
+
+    stw_le_p(header + 2, bytes / CHRP_BLOCK_SIZE);
+    g_strlcpy((char*)header + 4, name, CHRP_BLOCK_SIZE - 4);
+    /* Skip the checksum byte and fold carries back into the low byte. */
+    for (unsigned i = 2; i < CHRP_BLOCK_SIZE; i++)
+        sum += header[i];
+    while (sum > UINT8_MAX)
+        sum = (sum & UINT8_MAX) + (sum >> 8);
+    header[1] = sum;
+}
+
+void iphone_dt_set_nvram(AppleDTNode*      chosen,
+                         IPhoneNvramLayout layout) {
+    bool         banked = layout != IPHONE_NVRAM_COMMON;
+    size_t       common = banked ?  NVRAM_BANK_HEADER_SIZE : 0;
+    const size_t start  = NVRAM_CHECKSUM_OFFSET + sizeof(uint32_t);
+
+    uint8_t      image[8 * KiB] = { 0 };
+
+    chrp_header(image + common, 0x70, sizeof(image) - common, "common");
+    if (banked) {
+        /* Adler-32 covers every byte after the stored checksum. */
+        uLong initial = adler32(0, Z_NULL, 0);
+
+        chrp_header(image, 0x5a, common, "nvram");
+        stl_le_p(image + NVRAM_CHECKSUM_OFFSET,
+                 adler32(initial, image + start, sizeof(image) - start));
+        apple_dt_set_prop_u32(chosen, "nvram-bank-count", 1);
+        if (layout == IPHONE_NVRAM_SPTM)
+            apple_dt_set_prop_u32(chosen, "nvram-current-bank", 0);
+    }
+    apple_dt_set_prop_u32(chosen, "nvram-total-size", sizeof(image));
+    apple_dt_set_prop_u32(chosen, "nvram-bank-size",  sizeof(image));
+    apple_dt_set_prop(    chosen, "nvram-proxy-data", sizeof(image), image);
+}
+
+/* Apple memory map entries are pairs of little-endian 64-bit cells. */
+void apple_boot_set_range(AppleDTNode* node,
+                          const char*  name,
+                          uint64_t     address,
+                          uint64_t     size) {
+    uint64_t cells[] = { cpu_to_le64(address), cpu_to_le64(size) };
+
+    apple_dt_set_prop(node, name, sizeof(cells), cells);
+}
+
+void apple_boot_write(AddressSpace* as,
+                      hwaddr        address,
+                      const void*   data,
+                      hwaddr        size,
+                      const char*   what) {
+    if (address_space_write(as, address, MEMTXATTRS_UNSPECIFIED,
+                            data, size) != MEMTX_OK) {
+        error_report("Cannot write %s at guest address 0x%" HWADDR_PRIx,
+                     what, address);
+        exit(1);
+    }
+}
+
 static void set_memory_range(AppleDTNode *root, const char *name, uint64_t addr,
                              uint64_t size)
 {
@@ -689,8 +778,8 @@ void apple_boot_finalise_dt(AppleDTNode *root, AddressSpace *as,
     buf = g_malloc(info->device_tree_size);
     apple_dt_serialise(root, buf);
 
-    address_space_rw(as, info->device_tree_addr, MEMTXATTRS_UNSPECIFIED, buf,
-                     info->device_tree_size, true);
+    apple_boot_write(as, info->device_tree_addr, buf, info->device_tree_size,
+                     "device tree");
     g_free(buf);
 }
 
@@ -762,29 +851,113 @@ uint8_t *apple_boot_load_trustcache_file(const char *filename, uint64_t *size)
     return (uint8_t *)trustcache_data;
 }
 
-void apple_boot_load_ramdisk(const char *filename, AddressSpace *as, hwaddr pa,
-                             uint64_t *size)
-{
-    uint8_t *file_data = NULL;
-    unsigned long file_size = 0;
-    uint32_t length = 0;
-    char payload_type[4];
-
-    extract_im4p_payload(filename, payload_type, &file_data, &length, NULL);
-    if (memcmp(payload_type, "rdsk", 4) != 0 &&
-        memcmp(payload_type, "raw", 4) != 0) {
+static void check_ramdisk_type(const char* filename, const char type[4]) {
+    if (memcmp(type, "rdsk", 4) != 0 && memcmp(type, "raw", 4) != 0)
         error_setg(&error_fatal, "`%s` is a `%.4s` object (expected `rdsk`)",
-                   filename, payload_type);
-        return;
+                   filename, type);
+}
+
+void apple_boot_load_ramdisk(const char*   filename,
+                             AddressSpace* as,
+                             hwaddr        pa,
+                             uint64_t*     size) {
+    g_autofree uint8_t* data = NULL;
+    uint32_t            length;
+    char                type[4];
+
+    extract_im4p_payload(filename, type, &data, &length, NULL);
+    check_ramdisk_type(filename, type);
+    apple_boot_write(as, pa, data, length, "RAM disk");
+    *size = length;
+}
+
+/* Consume the open stream and check that its size still matches the probe. */
+static void read_disk_bytes(FILE*       disk,
+                            const char* filename,
+                            void*       dst,
+                            size_t      length) {
+    if (fread(dst, 1, length, disk) != length || fgetc(disk) != EOF ||
+        ferror(disk)) {
+        error_report("RAM disk read failed or size changed: '%s'", filename);
+        exit(1);
+    }
+    fclose(disk);
+}
+
+/*
+ * The direct boot boards load the disk into one contiguous DRAM bank
+ * while the CPUs are stopped. Read directly into RAM unless the first
+ * byte indicates a possible IM4P wrapper.
+ */
+uint64_t apple_boot_load_ramdisk_direct(const char*  filename,
+                                       AddressSpace* as,
+                                       hwaddr        pa,
+                                       hwaddr        end) {
+    uint32_t            length;
+    int                 first;
+    g_autofree uint8_t* decoded = NULL;
+    MemoryRegionCache   ram     = { 0 };
+    struct stat         st;
+
+    FILE* disk = fopen(filename, "rb");
+
+    if (!disk || fstat(fileno(disk), &st) < 0) {
+        error_report("Cannot open RAM disk '%s': %s",
+                     filename, strerror(errno));
+        exit(1);
+    }
+    if (!S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > UINT32_MAX) {
+        error_report("Invalid RAM disk file or size: '%s'", filename);
+        exit(1);
+    }
+    length = st.st_size;
+    first  = fgetc(disk);
+    if (first == EOF || ungetc(first, disk) == EOF) {
+        error_report("Cannot read RAM disk '%s'", filename);
+        exit(1);
     }
 
-    file_size = length;
-    file_data = g_realloc(file_data, file_size);
+    /*
+     * A possible IM4P starts with a DER SEQUENCE (0x30). If DER decoding
+     * fails, the decoder returns the original bytes as a raw image.
+     * The ASN.1 library takes the input length as a signed int.
+     */
+    if (first == 0x30) {
+        char     type[4];
+        uint8_t* bytes;
 
-    address_space_rw(as, pa, MEMTXATTRS_UNSPECIFIED, file_data, file_size,
-                     true);
-    *size = file_size;
-    g_free(file_data);
+        if (length > INT_MAX) {
+            error_report("RAM disk too large for IM4P decoding: '%s'",
+                         filename);
+            exit(1);
+        }
+        bytes = g_malloc(length);
+        read_disk_bytes(disk, filename, bytes, length);
+        decode_im4p_payload(filename, bytes, length, type, &decoded,
+                            &length, NULL);
+        check_ramdisk_type(filename, type);
+    }
+
+    /* Check the decoded length and page padding before touching RAM. */
+    if (!length || pa >= end || ROUND_UP_16K((uint64_t)length) > end - pa) {
+        error_report("RAM disk '%s' is empty or exceeds guest RAM", filename);
+        exit(1);
+    }
+    if (address_space_cache_init(&ram, as, pa, length, true) != length ||
+        !ram.ptr) {
+        address_space_cache_destroy(&ram);
+        error_report("RAM disk destination is not contiguous writable RAM");
+        exit(1);
+    }
+
+    if (decoded)
+        memcpy(ram.ptr, decoded, length);
+    else
+        read_disk_bytes(disk, filename, ram.ptr, length);
+    /* Notify QEMU of the direct write for dirty tracking and invalidation. */
+    address_space_cache_invalidate(&ram, 0, length);
+    address_space_cache_destroy(&ram);
+    return length;
 }
 
 void apple_boot_load_raw_file(const char *filename, AddressSpace *as,
@@ -795,8 +968,7 @@ void apple_boot_load_raw_file(const char *filename, AddressSpace *as,
 
     if (g_file_get_contents(filename, (gchar **)&file_data, &sizef, NULL)) {
         *size = sizef;
-        address_space_rw(as, file_pa, MEMTXATTRS_UNSPECIFIED, file_data, sizef,
-                         true);
+        apple_boot_write(as, file_pa, file_data, sizef, filename);
         g_free(file_data);
     } else {
         error_setg(&error_fatal, "file read for `%s` failed", filename);
@@ -844,8 +1016,7 @@ void apple_boot_setup_monitor_boot_args(
     args.kern_text_section_off = kern_text_section_off;
     qemu_guest_getrandom_nofail(args.random_bytes, sizeof(args.random_bytes));
 
-    address_space_rw(as, addr, MEMTXATTRS_UNSPECIFIED, &args, sizeof(args),
-                     true);
+    apple_boot_write(as, addr, &args, sizeof(args), "boot arguments");
 }
 
 static void apple_boot_setup_bootargs_rev2(
@@ -873,8 +1044,7 @@ static void apple_boot_setup_bootargs_rev2(
     // iOS 13: mem_size_actual is not a thing
     // however, the boot args region should always
     // be large enough (one page).
-    address_space_rw(as, addr, MEMTXATTRS_UNSPECIFIED, &args, sizeof(args),
-                     true);
+    apple_boot_write(as, addr, &args, sizeof(args), "boot arguments");
 }
 
 static void apple_boot_setup_bootargs_rev3(
@@ -899,8 +1069,7 @@ static void apple_boot_setup_bootargs_rev3(
     args.boot_flags = BOOT_FLAGS_DARK_BOOT;
     args.mem_size_actual = mem_size_actual;
 
-    address_space_rw(as, addr, MEMTXATTRS_UNSPECIFIED, &args, sizeof(args),
-                     true);
+    apple_boot_write(as, addr, &args, sizeof(args), "boot arguments");
 }
 
 void apple_boot_setup_bootargs(uint32_t build_version, AddressSpace *as,
@@ -969,14 +1138,12 @@ void apple_boot_get_kc_bounds(MachoHeader64 *header, vaddr *text_base,
         }
     }
 
-    g_assert_cmphex(text_base_cur, !=, 0);
-    g_assert_cmphex(text_base_cur, !=, -1ULL);
-    g_assert_cmphex(kc_base_cur, !=, 0);
-    g_assert_cmphex(kc_base_cur, !=, -1ULL);
-    g_assert_cmphex(kc_end_cur, !=, 0);
-    g_assert_cmphex(ro_lower_cur, !=, 0);
-    g_assert_cmphex(ro_lower_cur, !=, -1ULL);
-    g_assert_cmphex(ro_upper_cur, !=, 0);
+    if (!text_base_cur || text_base_cur == UINT64_MAX ||
+        !kc_base_cur || kc_base_cur >= kc_end_cur ||
+        !ro_lower_cur || ro_lower_cur >= ro_upper_cur) {
+        error_report("Invalid Mach-O kernel or read-only segment range");
+        exit(1);
+    }
 
     if (text_base != NULL) {
         *text_base = text_base_cur;
@@ -1022,6 +1189,68 @@ MachoHeader64 *apple_boot_load_kernel(const char *filename,
     return header;
 }
 
+/* ARM_THREAD_STATE64 places the PC after the header, X0-X30 and SP. */
+uint64_t apple_boot_thread_pc(const uint8_t* cmd, uint32_t length) {
+    const unsigned pc_offset = 16 + 32 * sizeof(uint64_t);
+
+    if (length < pc_offset + sizeof(uint64_t) || ldl_le_p(cmd + 8) != 6) {
+        error_report("Invalid Mach-O ARM64 thread state");
+        exit(1);
+    }
+
+    return ldq_le_p(cmd + pc_offset);
+}
+
+/* Check the command table before the bounds and symbol walkers use it. */
+static void check_kernel_commands(const MachoHeader64* header, uint32_t len) {
+    const uint8_t* p;
+    uint32_t       size;
+
+    if (len < sizeof(*header) || header->magic != MACH_MAGIC_64 ||
+        header->size_of_cmds > len - sizeof(*header)) {
+        error_report("Invalid Mach-O header or command table");
+        exit(1);
+    }
+
+    size = header->size_of_cmds;
+    p    = (const uint8_t*)(header + 1);
+    for (uint32_t i = 0; i < header->n_cmds; ++i) {
+        const MachoLoadCommand* cmd = (const MachoLoadCommand*)p;
+
+        if (size < sizeof(*cmd)  || cmd->cmd_size < sizeof(*cmd) ||
+            cmd->cmd_size > size || cmd->cmd_size % 8) {
+            error_report("Invalid Mach-O load command %u", i);
+            exit(1);
+        }
+
+        if (cmd->cmd == LC_SEGMENT_64) {
+            const MachoSegmentCommand64* seg =
+                (const MachoSegmentCommand64*)p;
+
+            if (cmd->cmd_size < sizeof(*seg) ||
+                seg->nsects > (cmd->cmd_size - sizeof(*seg)) /
+                              sizeof(MachoSection64) ||
+                seg->vmsize > UINT64_MAX - seg->vmaddr) {
+                error_report("Invalid Mach-O segment command %u", i);
+                exit(1);
+            }
+            if (seg->filesize && !seg->fileoff &&
+                seg->filesize < sizeof(*header) + header->size_of_cmds) {
+                error_report("Mach-O header segment omits load commands");
+                exit(1);
+            }
+        }
+
+        size -= cmd->cmd_size;
+        p += cmd->cmd_size;
+
+    }
+    if (size) {
+        error_report("Mach-O command count does not match table size");
+        exit(1);
+    }
+}
+
 MachoHeader64 *apple_boot_parse_macho(uint8_t *data, uint32_t len)
 {
     uint8_t *phys_base;
@@ -1033,12 +1262,17 @@ MachoHeader64 *apple_boot_parse_macho(uint8_t *data, uint32_t len)
     int i;
 
     header = (MachoHeader64 *)data;
-    g_assert_cmphex(header->magic, ==, MACH_MAGIC_64);
-
+    check_kernel_commands(header, len);
     apple_boot_get_kc_bounds(header, &text_base, &kc_base, &kc_end, NULL, NULL);
-    g_assert_cmphex(kc_base, <, kc_end);
-
-    phys_base = g_malloc0(kc_end - kc_base);
+    if (kc_end - kc_base > SIZE_MAX) {
+        error_report("Mach-O image exceeds host address space");
+        exit(1);
+    }
+    phys_base = g_try_malloc0(kc_end - kc_base);
+    if (!phys_base) {
+        error_report("Cannot allocate Mach-O kernel image");
+        exit(1);
+    }
 
     cmd = (MachoLoadCommand *)(header + 1);
     for (i = 0; i < header->n_cmds;
@@ -1052,12 +1286,18 @@ MachoHeader64 *apple_boot_parse_macho(uint8_t *data, uint32_t len)
             segCmd->vmsize == 0) {
             continue;
         }
-        g_assert_cmphex(segCmd->fileoff, <, len);
+        /* Check the file extent and limit the copy to the segment size. */
+        if (segCmd->filesize > segCmd->vmsize || segCmd->fileoff > len ||
+            segCmd->filesize > len - segCmd->fileoff) {
+            error_report("Invalid Mach-O segment extent for '%.16s'",
+                         segCmd->segname);
+            exit(1);
+        }
         memcpy(phys_base + (segCmd->vmaddr - kc_base), data + segCmd->fileoff,
                segCmd->filesize);
     }
 
-    return (MachoHeader64 *)(phys_base + text_base - kc_base);
+    return (MachoHeader64 *)(phys_base + (text_base - kc_base));
 }
 
 uint32_t apple_boot_build_version(MachoHeader64 *header)
@@ -1309,15 +1549,31 @@ void apple_boot_allocate_segment_records(AppleDTNode *memory_map,
         MachoSegmentCommand64 *segCmd = (MachoSegmentCommand64 *)cmd;
         char region_name[32];
 
-        snprintf(region_name, sizeof(region_name), "Kernel-%s",
+        snprintf(region_name, sizeof(region_name), "Kernel-%.16s",
                  segCmd->segname);
-        struct MemoryMapFileInfo {
-            uint64_t paddr;
-            uint64_t length;
-        } file_info = { 0 };
-        apple_dt_set_prop(memory_map, region_name, sizeof(file_info),
-                          &file_info);
+        apple_boot_set_range(memory_map, region_name, 0, 0);
     }
+}
+
+/* A valid entry must fall in a segment that the loader actually copies. */
+static bool kernel_contains_pc(const MachoHeader64* header, uint64_t pc) {
+    const uint8_t* p = (const uint8_t*)(header + 1);
+
+    for (uint32_t i = 0; i < header->n_cmds; ++i) {
+        const MachoLoadCommand* cmd = (const MachoLoadCommand*)p;
+
+        if (cmd->cmd == LC_SEGMENT_64) {
+            const MachoSegmentCommand64* seg = (const MachoSegmentCommand64 *)p;
+
+            if (strncmp(seg->segname, "__PAGEZERO", 10) != 0 &&
+                pc >= seg->vmaddr && pc - seg->vmaddr < seg->vmsize) {
+                return true;
+            }
+        }
+
+        p += cmd->cmd_size;
+    }
+    return false;
 }
 
 vaddr apple_boot_load_macho(MachoHeader64 *header, AddressSpace *as,
@@ -1356,16 +1612,12 @@ vaddr apple_boot_load_macho(MachoHeader64 *header, AddressSpace *as,
             hwaddr load_to = (phys_base + segCmd->vmaddr - kc_base);
 
             if (memory_map) {
-                snprintf(region_name, sizeof(region_name), "Kernel-%s",
+                snprintf(region_name, sizeof(region_name), "Kernel-%.16s",
                          segCmd->segname);
-                struct MemoryMapFileInfo {
-                    uint64_t paddr;
-                    uint64_t length;
-                } file_info = { load_to, segCmd->vmsize };
-                apple_dt_set_prop(memory_map, region_name, sizeof(file_info),
-                                  &file_info);
+                apple_boot_set_range(memory_map, region_name, load_to,
+                                     segCmd->vmsize);
             } else {
-                snprintf(region_name, sizeof(region_name), "TZ1-%s",
+                snprintf(region_name, sizeof(region_name), "TZ1-%.16s",
                          segCmd->segname);
             }
 
@@ -1413,11 +1665,25 @@ vaddr apple_boot_load_macho(MachoHeader64 *header, AddressSpace *as,
             DINFO("Loading %s to 0x%" PRIx64 " (filesize: 0x%" PRIx64
                   " vmsize: 0x%" PRIx64 ")",
                   region_name, load_to, segCmd->filesize, segCmd->vmsize);
-            uint8_t *buf = g_malloc0(segCmd->vmsize);
-            memcpy(buf, load_from, segCmd->filesize);
-            address_space_rw(as, load_to, MEMTXATTRS_UNSPECIFIED, buf,
-                             segCmd->vmsize, true);
-            g_free(buf);
+            /*
+             * Fully backed segments already have the exact bytes required
+             * by the guest. Only allocate a padded copy for a zero-fill
+             * tail, which must stay zero even when reloading the image.
+             */
+            g_autofree uint8_t *padded = NULL;
+            const void *payload = load_from;
+
+            if (segCmd->filesize < segCmd->vmsize) {
+                padded = g_malloc0(segCmd->vmsize);
+                memcpy(padded, load_from, segCmd->filesize);
+                payload = padded;
+            }
+            if (address_space_write(as, load_to, MEMTXATTRS_UNSPECIFIED,
+                                    payload, segCmd->vmsize) != MEMTX_OK) {
+                error_report("Cannot place Mach-O segment '%.16s'",
+                             segCmd->segname);
+                exit(1);
+            }
 
             if (!is_fileset) {
                 if (strcmp(segCmd->segname, "__TEXT") == 0) {
@@ -1459,12 +1725,14 @@ vaddr apple_boot_load_macho(MachoHeader64 *header, AddressSpace *as,
             break;
         }
         case LC_UNIXTHREAD: {
-            // grab just the entry point PC
-            uint64_t *ptrPc = (uint64_t *)((char *)cmd + 0x110);
+            uint64_t entry = apple_boot_thread_pc((const uint8_t *)cmd,
+                                                  cmd->cmd_size);
 
-            // 0x110 for arm64 only.
-            pc = vtop_bases(*ptrPc, phys_base, kc_base);
-
+            if (!kernel_contains_pc(header, entry)) {
+                error_report("Kernel entry outside loaded segments");
+                exit(1);
+            }
+            pc = vtop_bases(entry, phys_base, kc_base);
             break;
         }
         default: {
@@ -1486,7 +1754,8 @@ uint8_t *apple_boot_get_macho_buffer(MachoHeader64 *header)
 
     apple_boot_get_kc_bounds(header, &text_base, &kc_base, NULL, NULL, NULL);
 
-    return (uint8_t *)header - text_base + kc_base;
+    /* Subtract only the in-buffer offset, never a guest virtual address. */
+    return (uint8_t *)header - (text_base - kc_base);
 }
 
 MachoFilesetEntryCommand *apple_boot_get_fileset(MachoHeader64 *header,

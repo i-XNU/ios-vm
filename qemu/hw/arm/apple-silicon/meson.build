@@ -17,6 +17,16 @@ arm_common_ss.add(when: 'CONFIG_APPLE_SOC', if_true: files(
     'lm-backlight.c',
     's8000.c',
     't8030.c',
+    'iphone/iphone-machine.c',
+    'iphone/iphone-boards.c',
+    'iphone/iphone-cpu.c',
+    'iphone/iphone-boot.c',
+    'iphone/iphone-devices.c',
+    'iphone/iphone-sptm.c',
+    'iphone/iphone-sptm-boot.c',
+    'aic2.c',
+    'sptm.c',
+    'sptm-cpu.c',
 ))
 
 arm_common_ss.add(when: 'CONFIG_APPLE_SOC',

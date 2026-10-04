@@ -30,7 +30,7 @@
 #include "hw/usb/tcp-usb.h"
 #include "system/kvm.h"
 
-#define TYPE_APPLE_T8030 MACHINE_TYPE_NAME("t8030")
+#define TYPE_APPLE_T8030 MACHINE_TYPE_NAME("t8030-inferno")
 
 #define APPLE_T8030(obj) \
     OBJECT_CHECK(AppleT8030MachineState, (obj), TYPE_APPLE_T8030)

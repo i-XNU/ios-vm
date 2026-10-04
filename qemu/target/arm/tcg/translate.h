@@ -142,6 +142,9 @@ typedef struct DisasContext {
     bool pauth_active;
     /* True if v8.5-MTE access to tags is enabled; index with is_unpriv.  */
     bool ata[2];
+    /* Select the SPTM and T8140-specific instruction paths. */
+    bool apple_sptm;
+    bool apple_t8140;
     /* True if v8.5-MTE tag checks affect the PE; index with is_unpriv.  */
     bool mte_active[2];
     /* True if v8.5-MTE tag checks disabled for reads; index with is_unpriv. */

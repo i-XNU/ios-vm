@@ -59,6 +59,6 @@ struct AppleAICState {
 
 
 SysBusDevice *apple_aic_create(uint32_t numCPU, AppleDTNode *node,
-                               AppleDTNode *timebase_node);
+                               AppleDTNode *timebase_node, hwaddr io_base);
 
 #endif /* HW_INTC_APPLE_AIC_H */

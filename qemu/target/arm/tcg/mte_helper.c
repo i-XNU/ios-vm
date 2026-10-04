@@ -198,6 +198,19 @@ uint8_t *allocation_tag_mem_probe(CPUARMState *env, int ptr_mmu_idx,
     /* Convert to the physical address in tag space.  */
     tag_paddr = ptr_paddr >> (LOG2_TAG_GRANULE + 1);
 
+    /*
+     * Only the second, physical lookup is constant on boards with fixed
+     * tag RAM. Keep all data probes, watchpoints and tag comparisons.
+     * Tag stores still go through dirty tracking below. Unsigned subtraction
+     * also rejects addresses below the window without adding base + size.
+     */
+    ARMCPU *cpu   = env_archcpu(env);
+    hwaddr offset = tag_paddr - cpu->fixed_tag_ram.base;
+    if (tag_access == MMU_DATA_LOAD && !attrs.secure &&
+        offset < cpu->fixed_tag_ram.size) {
+        return cpu->fixed_tag_ram.host + offset;
+    }
+
     /* Look up the address in tag space. */
     tag_asi = attrs.secure ? ARMASIdx_TagS : ARMASIdx_TagNS;
     tag_as = cpu_get_address_space(env_cpu(env), tag_asi);
@@ -311,10 +324,15 @@ uint64_t HELPER(addsubg)(CPUARMState *env, uint64_t ptr,
     return address_with_allocation_tag(ptr + offset, rtag);
 }
 
-int load_tag1(uint64_t ptr, uint8_t *mem)
+static inline int read_tag_nibble(uint64_t ptr, const uint8_t *mem)
 {
     int ofs = extract32(ptr, LOG2_TAG_GRANULE, 1) * 4;
     return extract32(*mem, ofs, 4);
+}
+
+int load_tag1(uint64_t ptr, uint8_t *mem)
+{
+    return read_tag_nibble(ptr, mem);
 }
 
 /* Like mtx_check, but simple mtx bit pair instead of MTEDESC. */
@@ -918,6 +936,13 @@ static int mte_probe_int(CPUARMState *env, uint32_t desc, uint64_t ptr,
             }
             return 1;
         }
+        /*
+         * Most scalar accesses need just one nibble. For this case,
+         * the fault address is already set to the first byte.
+         */
+        if (likely(tag_count == 1)) {
+            return load_tag1(ptr, mem1) == ptr_tag;
+        }
         /* Perform all of the comparisons. */
         n = checkN(mem1, ptr & TAG_GRANULE, ptr_tag, tag_count);
     } else {
@@ -980,6 +1005,92 @@ uint64_t mte_check(CPUARMState *env, uint32_t desc, uint64_t ptr, uintptr_t ra)
     return useronly_clean_ptr(ptr);
 }
 
+#ifndef CONFIG_USER_ONLY
+/*
+ * Probe one page on a board with fixed, non-secure tag RAM.
+ * Return 1 for success, 0 for a fault on the first granule, or -1
+ * to use mte_check(). Read the current TLB entry and live tag bytes.
+ */
+static inline int mte_probe_fixed(CPUARMState *env,
+                                  uint32_t desc,
+                                  uint64_t ptr)
+{
+
+    const CPUTLBDescFast  *fast;
+    const CPUTLBEntryFull *full;
+    uintptr_t slot;
+    hwaddr pa, offset;
+
+    ARMCPU *cpu  = env_archcpu(env);
+    CPUState *cs = env_cpu(env);
+    int idx      = FIELD_EX32(desc, MTEDESC, MIDX);
+
+    MMUAccessType access = FIELD_EX32(desc, MTEDESC, WRITE)
+                           ? MMU_DATA_STORE : MMU_DATA_LOAD;
+
+    unsigned sizem1 = FIELD_EX32(desc, MTEDESC, SIZEM1);
+    unsigned last   = (ptr & (TAG_GRANULE - 1)) + sizem1;
+    int bit55       = extract64(ptr, 55, 1);
+    int tag         = allocation_tag_from_addr(ptr);
+
+    if (unlikely(!cpu->fixed_tag_ram.size))
+        return -1;
+    /* Cross-page faults and watchpoints take priority over tag checks. */
+    if (unlikely((ptr ^ (ptr + sizem1)) & TARGET_PAGE_MASK))
+        return -1;
+#ifdef CONFIG_PLUGIN
+    /* Match probe_access_full() when a plugin instruments memory. */
+    if (cs->neg.plugin_mem_cbs)
+        return -1;
+#endif
+
+    /*
+     * Match the read or write comparator exactly, including all flags.
+     * This excludes misses, TLB_NOTDIRTY, TLB_INVALID_MASK and
+     * TLB_FORCE_SLOW (including MMIO, alignment traps and watchpoints).
+     * A concurrent dirty reset can update the write comparator.
+     */
+    fast = cpu_tlb_fast(cs, idx);
+    slot = (ptr >> TARGET_PAGE_BITS) & (fast->mask >> CPU_TLB_ENTRY_BITS);
+    if (unlikely(qatomic_read(&fast->table[slot].addr_idx[access]) !=
+                 (ptr & TARGET_PAGE_MASK)))
+        return -1;
+    full = &cs->neg.tlb.d[idx].fulltlb[slot];
+    if (unlikely(full->attrs.secure))
+        return -1;
+
+    if (full->extra.arm.pte_attrs == 0xff)
+        /* Normal RAM without allocation tags can still require MTX. */
+        return !mtx_check(desc, bit55) || tag_is_canonical(tag, bit55);
+    if (unlikely(full->extra.arm.pte_attrs != 0xf0))
+        /* Includes NoTagAccess, which can raise a permission fault. */
+        return -1;
+    if (unlikely(!tbi_or_mtx_check(desc, bit55) ||
+                 tcma_check(desc, bit55, tag)))
+        return 1;
+
+    pa = full->phys_addr | (ptr & ~TARGET_PAGE_MASK);
+    offset = (pa >> (LOG2_TAG_GRANULE + 1)) - cpu->fixed_tag_ram.base;
+    if (unlikely(offset >= cpu->fixed_tag_ram.size))
+        return -1;
+    if (likely(last < TAG_GRANULE))
+        return read_tag_nibble(ptr, cpu->fixed_tag_ram.host + offset) == tag;
+
+    /*
+     * A tag byte describes two consecutive granules. Include a possible
+     * odd start in the bounds check. Let the full path report the exact
+     * failing address when any of the live nibbles differs.
+     */
+    unsigned count = (last >> LOG2_TAG_GRANULE) + 1;
+    unsigned last_byte = ((ptr & TAG_GRANULE) + last) >> (LOG2_TAG_GRANULE + 1);
+
+    if (last_byte >= cpu->fixed_tag_ram.size - offset)
+        return -1;
+    return checkN(cpu->fixed_tag_ram.host + offset, ptr & TAG_GRANULE,
+                  tag, count) == count ? 1 : -1;
+}
+#endif
+
 uint64_t HELPER(mte_check)(CPUARMState *env, uint32_t desc, uint64_t ptr)
 {
     /*
@@ -1000,6 +1111,15 @@ uint64_t HELPER(mte_check)(CPUARMState *env, uint32_t desc, uint64_t ptr)
         }
     }
 
+#ifndef CONFIG_USER_ONLY
+    int result = mte_probe_fixed(env, desc, ptr);
+
+    if (likely(result >= 0)) {
+        if (unlikely(result == 0))
+            mte_check_fail(env, desc, ptr, GETPC());
+        return ptr;
+    }
+#endif
     return mte_check(env, desc, ptr, GETPC());
 }
 
