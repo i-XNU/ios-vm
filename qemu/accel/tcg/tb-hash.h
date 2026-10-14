@@ -46,6 +46,16 @@ static inline unsigned int tb_jmp_cache_hash_page(vaddr pc)
 static inline unsigned int tb_jmp_cache_hash_func(vaddr pc)
 {
     vaddr tmp;
+
+    /*
+     * Use constant shifts for the usual 4 KiB TCG page. The high bits
+     * must match tb_jmp_cache_hash_page() for page invalidation.
+     */
+    if (likely(TARGET_PAGE_BITS == 2 * TB_JMP_PAGE_BITS)) {
+        tmp = pc ^ (pc >> TB_JMP_PAGE_BITS);
+        return ((tmp >> TB_JMP_PAGE_BITS) & TB_JMP_PAGE_MASK) |
+               (tmp & TB_JMP_ADDR_MASK);
+    }
     tmp = pc ^ (pc >> (TARGET_PAGE_BITS - TB_JMP_PAGE_BITS));
     return (((tmp >> (TARGET_PAGE_BITS - TB_JMP_PAGE_BITS)) & TB_JMP_PAGE_MASK)
            | (tmp & TB_JMP_ADDR_MASK));

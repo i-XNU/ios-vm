@@ -75,8 +75,8 @@ void tcg_gen_exit_tb(const TranslationBlock *tb, unsigned idx);
 void tcg_gen_goto_tb(unsigned idx);
 
 /**
- * tcg_gen_lookup_and_goto_ptr() - look up the current TB, jump to it if valid
- * @addr: Guest address of the target TB
+ * tcg_gen_lookup_and_goto_ptr() - look up the current TB, jump to it if valid.
+ * The lookup helper reads the guest PC from CPU state.
  *
  * If the TB is not valid, jump to the epilogue.
  *
@@ -84,6 +84,9 @@ void tcg_gen_goto_tb(unsigned idx);
  * this op is equivalent to calling tcg_gen_exit_tb() with 0 as the argument.
  */
 void tcg_gen_lookup_and_goto_ptr(void);
+
+/* Use a target lookup helper with the same signature and exit rules. */
+void tcg_gen_lookup_and_goto_ptr_custom(void (*gen)(TCGv_ptr, TCGv_ptr));
 
 void tcg_gen_plugin_cb(unsigned from);
 void tcg_gen_plugin_mem_cb(TCGv_i64 addr, unsigned meminfo);

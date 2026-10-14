@@ -3892,8 +3892,14 @@ liveness_pass_1(TCGContext *s)
         s->temps[i].state_ptr = prefs + i;
     }
 
-    /* ??? Should be redundant with the exit_tb that ends the TB.  */
-    la_func_end(s, nb_globals, nb_temps);
+    /*
+     * Exit operations without outputs initialize liveness themselves
+     * before processing their inputs. Avoid clearing all temps twice.
+     */
+    op = QTAILQ_LAST(&s->ops);
+    if (!op || (op->opc != INDEX_op_exit_tb && op->opc != INDEX_op_goto_ptr)) {
+        la_func_end(s, nb_globals, nb_temps);
+    }
 
     s->carry_live = false;
     QTAILQ_FOREACH_REVERSE_SAFE(op, &s->ops, link, op_prev) {

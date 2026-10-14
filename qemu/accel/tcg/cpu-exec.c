@@ -195,73 +195,63 @@ static bool tb_lookup_cmp(const void *p, const void *d)
     return false;
 }
 
-static TranslationBlock *tb_htable_lookup(CPUState *cpu, TCGTBCPUState s)
-{
-    tb_page_addr_t phys_pc;
-    struct tb_desc desc;
-    uint32_t h;
+TranslationBlock* tb_htable_lookup(CPUState*            cpu,
+                                   const TCGTBCPUState* s,
+                                   uint32_t             hash) {
+    TranslationBlock* tb;
+    tb_page_addr_t    phys_pc;
+    struct tb_desc    desc;
+    uint32_t          h;
+#ifndef CONFIG_USER_ONLY
+    TranslationBlock **slot = NULL;
+#endif
 
-    desc.s = s;
+    CPUJumpCache* jc = cpu->tb_jmp_cache;
+
+    desc.s   = *s;
     desc.env = cpu_env(cpu);
-    phys_pc = get_page_addr_code(desc.env, s.pc);
-    if (phys_pc == -1) {
+    phys_pc  = get_page_addr_code(desc.env, s->pc);
+
+    if (phys_pc == -1)
         return NULL;
-    }
+
     desc.page_addr0 = phys_pc;
-    h = tb_hash_func(phys_pc, (s.cflags & CF_PCREL ? 0 : s.pc),
-                     s.flags, s.cs_base, s.cflags);
-    return qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
-}
-
-/**
- * tb_lookup:
- * @cpu: CPU that will execute the returned translation block
- * @pc: guest PC
- * @cs_base: arch-specific value associated with translation block
- * @flags: arch-specific translation block flags
- * @cflags: CF_* flags
- *
- * Look up a translation block inside the QHT using @pc, @cs_base, @flags and
- * @cflags. Uses @cpu's tb_jmp_cache. Might cause an exception, so have a
- * longjmp destination ready.
- *
- * Returns: an existing translation block or NULL.
- */
-static inline TranslationBlock *tb_lookup(CPUState *cpu, TCGTBCPUState s)
-{
-    TranslationBlock *tb;
-    CPUJumpCache *jc;
-    uint32_t hash;
-
-    /* we should never be trying to look up an INVALID tb */
-    tcg_debug_assert(!(s.cflags & CF_INVALID));
-
-    hash = tb_jmp_cache_hash_func(s.pc);
-    jc = cpu->tb_jmp_cache;
-
-    tb = qatomic_read(&jc->array[hash].tb);
-    if (likely(tb &&
-               jc->array[hash].pc == s.pc &&
-               tb->cs_base == s.cs_base &&
-               tb->flags == s.flags &&
-               tb_cflags(tb) == s.cflags)) {
-        goto hit;
-    }
-
-    tb = tb_htable_lookup(cpu, s);
-    if (tb == NULL) {
-        return NULL;
-    }
-
-    jc->array[hash].pc = s.pc;
-    qatomic_set(&jc->array[hash].tb, tb);
-
-hit:
+#ifndef CONFIG_USER_ONLY
     /*
-     * As long as tb is not NULL, the contents are consistent.  Therefore,
-     * the virtual PC has to match for non-CF_PCREL translations.
+     * A virtual jump cache miss still needs a fresh executable mapping.
+     * With that mapping in hand, try a per-vCPU hint before hashing the
+     * full key. Only boards with a single TCG CPU opt in. Keep unusual
+     * execution modes and debugger stops on the original path.
+     *
+     * Only cache one-page TBs. Individual invalidation sets CF_INVALID
+     * before removal, so tb_lookup_cmp rejects stale entries. A global
+     * flush clears all hints before the code buffer can be reused.
      */
-    assert((tb_cflags(tb) & CF_PCREL) || tb->pc == s.pc);
+    if (jc->phys && s->cflags == cpu->tcg_cflags &&
+        QTAILQ_EMPTY(&cpu->breakpoints)) {
+        /* Mix higher bits into the word offset for aligned instructions. */
+        uint32_t word = phys_pc >> 2;
+        uint32_t idx  = (word ^ (word >> TB_PHYS_CACHE_BITS)) &
+                        (TB_PHYS_CACHE_SIZE - 1);
+
+        slot = &jc->phys[idx];
+        tb   = *slot;
+        if (tb && tb_lookup_cmp(tb, &desc))
+            goto found;
+    }
+#endif
+    h  = tb_hash_func(phys_pc, (s->cflags & CF_PCREL ? 0 : s->pc),
+                      s->flags, s->cs_base, s->cflags);
+    tb = qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
+#ifndef CONFIG_USER_ONLY
+    if (slot && tb && tb_page_addr1(tb) == -1)
+        *slot = tb;
+ found:
+#endif
+    if (tb) {
+        jc->array[hash].pc = s->pc;
+        qatomic_set(&jc->array[hash].tb, tb);
+    }
     return tb;
 }
 
@@ -1078,6 +1068,14 @@ bool tcg_exec_realizefn(CPUState *cpu, Error **errp)
     return true;
 }
 
+static void free_jump_cache(CPUJumpCache *jc)
+{
+#ifndef CONFIG_USER_ONLY
+    g_free(jc->phys);
+#endif
+    g_free(jc);
+}
+
 /* undo the initializations in reverse order */
 void tcg_exec_unrealizefn(CPUState *cpu)
 {
@@ -1086,5 +1084,5 @@ void tcg_exec_unrealizefn(CPUState *cpu)
 #endif /* !CONFIG_USER_ONLY */
 
     tlb_destroy(cpu);
-    g_free_rcu(cpu->tb_jmp_cache, rcu);
+    call_rcu(cpu->tb_jmp_cache, free_jump_cache, rcu);
 }

@@ -35,4 +35,7 @@ void queue_tb_flush(CPUState *cs);
 
 void tcg_flush_jmp_cache(CPUState *cs);
 
+/* Enable physical TB hints on a realized, stopped TCG vCPU. */
+void tcg_enable_phys_tb_cache(CPUState *cs);
+
 #endif /* _TB_FLUSH_H_ */

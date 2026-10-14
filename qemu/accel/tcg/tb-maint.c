@@ -763,6 +763,15 @@ static void tb_remove(TranslationBlock *tb)
 }
 #endif /* CONFIG_USER_ONLY */
 
+#ifndef CONFIG_USER_ONLY
+void tcg_enable_phys_tb_cache(CPUState* cs) {
+    CPUJumpCache* jc = cs->tb_jmp_cache;
+
+    assert(jc && !jc->phys);
+    jc->phys = g_try_new0(TranslationBlock*, TB_PHYS_CACHE_SIZE);
+}
+#endif
+
 /*
  * Flush all the translation blocks.
  * Must be called from a context in which no cpus are running,
@@ -780,6 +789,13 @@ void tb_flush__exclusive_or_serial(void)
 
     CPU_FOREACH(cpu) {
         tcg_flush_jmp_cache(cpu);
+#ifndef CONFIG_USER_ONLY
+        /* No hint may survive reclamation of the code generation buffer. */
+        CPUJumpCache* jc = cpu->tb_jmp_cache;
+
+        if (jc && jc->phys)
+            memset(jc->phys, 0, TB_PHYS_CACHE_SIZE * sizeof(*jc->phys));
+#endif
     }
 
     qht_reset_size(&tb_ctx.htable, CODE_GEN_HTABLE_SIZE);

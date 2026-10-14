@@ -28,6 +28,13 @@ typedef struct CPUJumpCache {
         TranslationBlock *tb;
         vaddr pc;
     } array[TB_JMP_CACHE_SIZE];
+#ifndef CONFIG_USER_ONLY
+    /* Private hints into the TB table, used only after translating the PC. */
+    TranslationBlock** phys;
+#endif
 } CPUJumpCache;
+
+#define TB_PHYS_CACHE_BITS 15
+#define TB_PHYS_CACHE_SIZE (1u << TB_PHYS_CACHE_BITS)
 
 #endif /* ACCEL_TCG_TB_JMP_CACHE_H */
