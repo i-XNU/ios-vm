@@ -28,6 +28,27 @@ arm_common_ss.add(when: 'CONFIG_APPLE_SOC', if_true: files(
     'sptm.c',
     'sptm-cpu.c',
 ))
+arm_common_ss.add(when: 'CONFIG_APPLE_SOC', if_true: files(
+    'mac/mac-aic.c',
+    'mac/mac-ap-watchdog.c',
+    'mac/mac-cpu.c',
+    'mac/mac-dart.c',
+    'mac/mac-devices.c',
+    'mac/mac-machine.c',
+    'mac/mac-sptm.c',
+    'mac/mac-sptm-boot.c',
+    'mac/t600x.c',
+    'mac/t6030.c',
+    'mac/t603x.c',
+    'mac/t6040.c',
+    'mac/t6041.c',
+    'mac/t6050.c',
+    'mac/t8103.c',
+    'mac/t8112.c',
+    'mac/t8122.c',
+    'mac/t8132.c',
+    'mac/t8142.c',
+))
 
 arm_common_ss.add(when: 'CONFIG_APPLE_SOC',
                   if_true: [liblzfse, nettle, hogweed, gmp, png])
