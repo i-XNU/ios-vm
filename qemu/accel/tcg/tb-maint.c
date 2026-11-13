@@ -768,6 +768,8 @@ void tcg_enable_phys_tb_cache(CPUState* cs) {
     CPUJumpCache* jc = cs->tb_jmp_cache;
 
     assert(jc && !jc->phys);
+    /* Force a full first flush in case any slots predate an opt-in. */
+    jc->n_published = ARRAY_SIZE(jc->published);
     jc->phys = g_try_new0(TranslationBlock*, TB_PHYS_CACHE_SIZE);
 }
 #endif

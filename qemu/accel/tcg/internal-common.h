@@ -128,7 +128,7 @@ static inline TranslationBlock* tb_lookup(CPUState* cpu, TCGTBCPUState s) {
      * As long as tb is not NULL, the contents are consistent. Thus,
      * the virtual PC has to match for non-CF_PCREL translations.
      */
-    assert((tb_cflags(tb) & CF_PCREL) || tb->pc == s.pc);
+    assert((s.cflags & CF_PCREL) || tb->pc == s.pc);
     return tb;
 }
 

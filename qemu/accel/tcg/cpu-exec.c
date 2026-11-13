@@ -158,16 +158,24 @@ struct tb_desc {
     tb_page_addr_t page_addr0;
 };
 
+/* Shared by the one page hints and the general hash table lookup. */
+static inline bool tb_matches(const TranslationBlock *tb,
+                              const TCGTBCPUState *s,
+                              tb_page_addr_t phys_pc)
+{
+    return tb_page_addr0(tb) == phys_pc    &&
+           tb->cs_base       == s->cs_base &&
+           tb->flags         == s->flags   &&
+           tb_cflags(tb)     == s->cflags  &&
+           ((s->cflags & CF_PCREL) || tb->pc == s->pc);
+}
+
 static bool tb_lookup_cmp(const void *p, const void *d)
 {
     const TranslationBlock *tb = p;
     const struct tb_desc *desc = d;
 
-    if ((tb_cflags(tb) & CF_PCREL || tb->pc == desc->s.pc) &&
-        tb_page_addr0(tb) == desc->page_addr0 &&
-        tb->cs_base == desc->s.cs_base &&
-        tb->flags == desc->s.flags &&
-        tb_cflags(tb) == desc->s.cflags) {
+    if (tb_matches(tb, &desc->s, desc->page_addr0)) {
         /* check next page if needed */
         tb_page_addr_t tb_phys_page1 = tb_page_addr1(tb);
         if (tb_phys_page1 == -1) {
@@ -195,6 +203,24 @@ static bool tb_lookup_cmp(const void *p, const void *d)
     return false;
 }
 
+static inline void tb_jmp_cache_set(CPUJumpCache *jc,
+                                    unsigned int h,
+                                    vaddr pc,
+                                    TranslationBlock *tb)
+{
+#ifndef CONFIG_USER_ONLY
+    /*
+     * Repeated slots and slots cleared by page invalidations are benign.
+     * Saturate at capacity to request a full scan on the next flush.
+     */
+    QEMU_BUILD_BUG_ON(TB_JMP_CACHE_SIZE - 1 > UINT16_MAX);
+    if (jc->phys && jc->n_published < ARRAY_SIZE(jc->published))
+        jc->published[jc->n_published++] = h;
+#endif
+    jc->array[h].pc = pc;
+    qatomic_set(&jc->array[h].tb, tb);
+}
+
 TranslationBlock* tb_htable_lookup(CPUState*            cpu,
                                    const TCGTBCPUState* s,
                                    uint32_t             hash) {
@@ -208,14 +234,11 @@ TranslationBlock* tb_htable_lookup(CPUState*            cpu,
 
     CPUJumpCache* jc = cpu->tb_jmp_cache;
 
-    desc.s   = *s;
-    desc.env = cpu_env(cpu);
-    phys_pc  = get_page_addr_code(desc.env, s->pc);
+    phys_pc  = get_page_addr_code(cpu_env(cpu), s->pc);
 
     if (phys_pc == -1)
         return NULL;
 
-    desc.page_addr0 = phys_pc;
 #ifndef CONFIG_USER_ONLY
     /*
      * A virtual jump cache miss still needs a fresh executable mapping.
@@ -224,7 +247,7 @@ TranslationBlock* tb_htable_lookup(CPUState*            cpu,
      * execution modes and debugger stops on the original path.
      *
      * Only cache one-page TBs. Individual invalidation sets CF_INVALID
-     * before removal, so tb_lookup_cmp rejects stale entries. A global
+     * before removal, so tb_matches rejects stale entries. A global
      * flush clears all hints before the code buffer can be reused.
      */
     if (jc->phys && s->cflags == cpu->tcg_cflags &&
@@ -236,10 +259,13 @@ TranslationBlock* tb_htable_lookup(CPUState*            cpu,
 
         slot = &jc->phys[idx];
         tb   = *slot;
-        if (tb && tb_lookup_cmp(tb, &desc))
+        if (likely(tb && tb_matches(tb, s, phys_pc)))
             goto found;
     }
 #endif
+    desc.s          = *s;
+    desc.env        = cpu_env(cpu);
+    desc.page_addr0 = phys_pc;
     h  = tb_hash_func(phys_pc, (s->cflags & CF_PCREL ? 0 : s->pc),
                       s->flags, s->cs_base, s->cflags);
     tb = qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
@@ -248,10 +274,8 @@ TranslationBlock* tb_htable_lookup(CPUState*            cpu,
         *slot = tb;
  found:
 #endif
-    if (tb) {
-        jc->array[hash].pc = s->pc;
-        qatomic_set(&jc->array[hash].tb, tb);
-    }
+    if (tb)
+        tb_jmp_cache_set(jc, hash, s->pc, tb);
     return tb;
 }
 
@@ -969,8 +993,7 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
                  */
                 h = tb_jmp_cache_hash_func(s.pc);
                 jc = cpu->tb_jmp_cache;
-                jc->array[h].pc = s.pc;
-                qatomic_set(&jc->array[h].tb, tb);
+                tb_jmp_cache_set(jc, h, s.pc, tb);
             }
 
 #ifndef CONFIG_USER_ONLY

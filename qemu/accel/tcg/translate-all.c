@@ -632,7 +632,24 @@ void tcg_flush_jmp_cache(CPUState *cpu)
         return;
     }
 
-    for (int i = 0; i < TB_JMP_CACHE_SIZE; i++) {
-        qatomic_set(&jc->array[i].tb, NULL);
+#ifndef CONFIG_USER_ONLY
+    /*
+     * Most short MMU contexts populate only a small part of the cache.
+     * Only the owner may consume its list. A foreign flush clears all
+     * pointers as before and leaves a conservative list for the owner.
+     */
+    if (current_cpu == cpu && jc->phys) {
+        unsigned int n = jc->n_published;
+
+        jc->n_published = 0;
+        if (n < ARRAY_SIZE(jc->published)) {
+            for (unsigned int i = 0; i < n; i++) {
+                qatomic_set(&jc->array[jc->published[i]].tb, NULL);
+            }
+            return;
+        }
     }
+#endif
+    for (int i = 0; i < TB_JMP_CACHE_SIZE; i++)
+        qatomic_set(&jc->array[i].tb, NULL);
 }

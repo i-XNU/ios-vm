@@ -1643,6 +1643,23 @@ FIELD(MTEDESC, ALIGN, 10, 3)
 FIELD(MTEDESC, MTX, 13, 2)
 FIELD(MTEDESC, SIZEM1, 15, 32 - 15)  /* size - 1 */
 
+#ifndef CONFIG_USER_ONLY
+/*
+ * A frequently used AArch64 descriptor: EL2 PAN, MTX for both ranges,
+ * TBI for the lower range, without TCMA or alignment trap.
+ * Only the transfer size varies within each of the load and store
+ * specializations.
+ */
+static inline uint32_t mte_pan_mode(bool store)
+{
+    uint32_t mode = arm_to_core_mmu_idx(ARMMMUIdx_E20_2_PAN);
+
+    mode = FIELD_DP32(mode, MTEDESC, MTX,   3);
+    mode = FIELD_DP32(mode, MTEDESC, TBI,   1);
+    return FIELD_DP32(mode, MTEDESC, WRITE, store);
+}
+#endif
+
 bool mte_probe(CPUARMState *env, uint32_t desc, uint64_t ptr);
 uint64_t mte_check(CPUARMState *env, uint32_t desc, uint64_t ptr, uintptr_t ra);
 

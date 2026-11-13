@@ -293,6 +293,33 @@ static void gen_probe_access(DisasContext *s, TCGv_i64 ptr,
 }
 
 /*
+ * The descriptor and target page size are fixed when translating a TB.
+ * Select a helper here, leaving the mapping and tag checks at execution
+ * time. All other modes (including alignment checks) use the normal path.
+ */
+static void gen_mte_check_desc(TCGv_i64 ret,
+                               TCGv_i64 addr,
+                               uint32_t desc,
+                               bool     store)
+{
+#ifndef CONFIG_USER_ONLY
+    if (TARGET_PAGE_BITS == 12 &&
+        (desc & ~R_MTEDESC_SIZEM1_MASK) == mte_pan_mode(store)) {
+
+        TCGv_i32 size = tcg_constant_i32(FIELD_EX32(desc, MTEDESC, SIZEM1));
+
+        if (store)
+            gen_helper_mte_pan_store(ret, tcg_env, size, addr);
+        else
+            gen_helper_mte_pan_load(ret,  tcg_env, size, addr);
+
+        return;
+    }
+#endif
+    gen_helper_mte_check(ret, tcg_env, tcg_constant_i32(desc), addr);
+}
+
+/*
  * For MTE, check a single logical or atomic access.  This probes a single
  * address, the exact one specified.  The size and alignment of the access
  * is not relevant to MTE, per se, but watchpoints do require the size,
@@ -317,7 +344,7 @@ static TCGv_i64 gen_mte_check1_mmuidx(DisasContext *s, TCGv_i64 addr,
         desc = FIELD_DP32(desc, MTEDESC, SIZEM1, memop_size(memop) - 1);
 
         ret = tcg_temp_new_i64();
-        gen_helper_mte_check(ret, tcg_env, tcg_constant_i32(desc), addr);
+        gen_mte_check_desc(ret, addr, desc, is_write);
 
         return ret;
     }
@@ -351,7 +378,7 @@ TCGv_i64 gen_mte_checkN(DisasContext *s, TCGv_i64 addr, bool is_write,
         desc = FIELD_DP32(desc, MTEDESC, SIZEM1, total_size - 1);
 
         ret = tcg_temp_new_i64();
-        gen_helper_mte_check(ret, tcg_env, tcg_constant_i32(desc), addr);
+        gen_mte_check_desc(ret, addr, desc, is_write);
 
         return ret;
     }

@@ -31,6 +31,9 @@ typedef struct CPUJumpCache {
 #ifndef CONFIG_USER_ONLY
     /* Private hints into the TB table, used only after translating the PC. */
     TranslationBlock** phys;
+    /* Only the owning vCPU tracks publications between cache flushes. */
+    unsigned int n_published;
+    uint16_t published[TB_JMP_CACHE_SIZE / 8];
 #endif
 } CPUJumpCache;
 

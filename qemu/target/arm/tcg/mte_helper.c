@@ -1011,15 +1011,19 @@ uint64_t mte_check(CPUARMState *env, uint32_t desc, uint64_t ptr, uintptr_t ra)
  * Return 1 for success, 0 for a fault on the first granule, or -1
  * to use mte_check(). Read the current TLB entry and live tag bytes.
  */
-static inline int mte_probe_fixed(CPUARMState *env,
-                                  uint32_t desc,
-                                  uint64_t ptr)
+static inline QEMU_ALWAYS_INLINE
+int mte_probe_fixed(CPUARMState *env,
+                    uint32_t     desc,
+                    uint64_t     ptr,
+                    int          page_bits)
 {
 
     const CPUTLBDescFast  *fast;
     const CPUTLBEntryFull *full;
     uintptr_t slot;
     hwaddr pa, offset;
+
+    uint64_t page_mask = -1ULL << page_bits;
 
     ARMCPU *cpu  = env_archcpu(env);
     CPUState *cs = env_cpu(env);
@@ -1036,7 +1040,7 @@ static inline int mte_probe_fixed(CPUARMState *env,
     if (unlikely(!cpu->fixed_tag_ram.size))
         return -1;
     /* Cross-page faults and watchpoints take priority over tag checks. */
-    if (unlikely((ptr ^ (ptr + sizem1)) & TARGET_PAGE_MASK))
+    if (unlikely((ptr ^ (ptr + sizem1)) & page_mask))
         return -1;
 #ifdef CONFIG_PLUGIN
     /* Match probe_access_full() when a plugin instruments memory. */
@@ -1051,9 +1055,9 @@ static inline int mte_probe_fixed(CPUARMState *env,
      * A concurrent dirty reset can update the write comparator.
      */
     fast = cpu_tlb_fast(cs, idx);
-    slot = (ptr >> TARGET_PAGE_BITS) & (fast->mask >> CPU_TLB_ENTRY_BITS);
+    slot = (ptr >> page_bits) & (fast->mask >> CPU_TLB_ENTRY_BITS);
     if (unlikely(qatomic_read(&fast->table[slot].addr_idx[access]) !=
-                 (ptr & TARGET_PAGE_MASK)))
+                 (ptr & page_mask)))
         return -1;
     full = &cs->neg.tlb.d[idx].fulltlb[slot];
     if (unlikely(full->attrs.secure))
@@ -1069,7 +1073,7 @@ static inline int mte_probe_fixed(CPUARMState *env,
                  tcma_check(desc, bit55, tag)))
         return 1;
 
-    pa = full->phys_addr | (ptr & ~TARGET_PAGE_MASK);
+    pa = full->phys_addr | (ptr & ~page_mask);
     offset = (pa >> (LOG2_TAG_GRANULE + 1)) - cpu->fixed_tag_ram.base;
     if (unlikely(offset >= cpu->fixed_tag_ram.size))
         return -1;
@@ -1089,6 +1093,43 @@ static inline int mte_probe_fixed(CPUARMState *env,
     return checkN(cpu->fixed_tag_ram.host + offset, ptr & TAG_GRANULE,
                   tag, count) == count ? 1 : -1;
 }
+
+/*
+ * Keep the original return address even on a miss. The general helper
+ * needs it to attribute a fault to the correct guest instruction.
+ */
+static inline QEMU_ALWAYS_INLINE
+uint64_t mte_check_fixed(CPUARMState *env,
+                         uint32_t     desc,
+                         uint64_t     ptr,
+                         uintptr_t    ra,
+                         int          page_bits)
+{
+    int result = mte_probe_fixed(env, desc, ptr, page_bits);
+
+    if (unlikely(result < 0))
+        return mte_check(env, desc, ptr, ra);
+
+    if (unlikely(result == 0))
+        mte_check_fail(env, desc, ptr, ra);
+
+    return ptr;
+}
+
+uint64_t HELPER(mte_pan_load)(CPUARMState *env, uint32_t sizem1, uint64_t ptr)
+{
+    uint32_t desc = FIELD_DP32(mte_pan_mode(false), MTEDESC, SIZEM1, sizem1);
+
+    return mte_check_fixed(env, desc, ptr, GETPC(), 12);
+}
+
+uint64_t HELPER(mte_pan_store)(CPUARMState *env, uint32_t sizem1, uint64_t ptr)
+{
+    uint32_t desc = FIELD_DP32(mte_pan_mode(true), MTEDESC, SIZEM1, sizem1);
+
+    return mte_check_fixed(env, desc, ptr, GETPC(), 12);
+}
+
 #endif
 
 uint64_t HELPER(mte_check)(CPUARMState *env, uint32_t desc, uint64_t ptr)
@@ -1112,15 +1153,10 @@ uint64_t HELPER(mte_check)(CPUARMState *env, uint32_t desc, uint64_t ptr)
     }
 
 #ifndef CONFIG_USER_ONLY
-    int result = mte_probe_fixed(env, desc, ptr);
-
-    if (likely(result >= 0)) {
-        if (unlikely(result == 0))
-            mte_check_fail(env, desc, ptr, GETPC());
-        return ptr;
-    }
-#endif
+    return mte_check_fixed(env, desc, ptr, GETPC(), TARGET_PAGE_BITS);
+#else
     return mte_check(env, desc, ptr, GETPC());
+#endif
 }
 
 /*
