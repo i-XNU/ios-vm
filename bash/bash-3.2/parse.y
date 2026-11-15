@@ -66,9 +66,7 @@
 #  include <readline/history.h>
 #endif /* HISTORY */
 
-#if defined (JOB_CONTROL)
-#  include "jobs.h"
-#endif /* JOB_CONTROL */
+#include "jobs.h"
 
 #if defined (ALIAS)
 #  include "alias.h"

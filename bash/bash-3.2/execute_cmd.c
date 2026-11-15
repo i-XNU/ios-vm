@@ -2133,7 +2133,7 @@ execute_select_command (select_command)
   /* command and arithmetic substitution, parameter and variable expansion,
      word splitting, pathname expansion, and quote removal. */
   list = releaser = expand_words_no_vars (select_command->map_list);
-  list_len = list_length (list);
+  list_len = list_length ((GENERIC_LIST *)list);
   if (list == 0 || list_len == 0)
     {
       if (list)

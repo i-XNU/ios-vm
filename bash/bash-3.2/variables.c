@@ -529,6 +529,7 @@ initialize_shell_variables (env, privmode)
     }
 #endif /* HISTORY */
 
+#if defined (READLINE)
   /* This flag allows special variables such as COLUMNS & LINES
    * to be inherited from the enviroment if POSIX option is set,
    * otherwise it will obtain the values for those variables from
@@ -538,6 +539,7 @@ initialize_shell_variables (env, privmode)
    */
   if (interactive_shell && posixly_correct && no_line_editing == 0)
     rl_prefer_env_winsize = 1;
+#endif
 
      /*
       * 24 October 2001

@@ -44,10 +44,19 @@
 #endif
 
 #if defined(__APPLE__)
-#include <get_compat.h>
 #include <TargetConditionals.h>
 #include <stdint.h>
+#if TARGET_OS_OSX
+#include <get_compat.h>
 #include <System/sys/codesign.h>
+#else
+/* The iPhoneOS SDK exports csops through libSystem but lacks the private
+   headers. Use the XNU ABI from sys/codesign.h and kern/cs_blobs.h. */
+#include <sys/types.h>
+extern int csops (pid_t, unsigned int, void *, size_t);
+#define CS_OPS_STATUS 0
+#define CS_INSTALLER  0x00000008
+#endif
 #endif /* __APPLE__ */
 
 #include "bashintl.h"
@@ -61,9 +70,7 @@
 #include "builtins.h"
 #include "builtins/common.h"
 
-#if defined (JOB_CONTROL)
 #include "jobs.h"
-#endif /* JOB_CONTROL */
 
 #include "input.h"
 #include "execute_cmd.h"
@@ -383,7 +390,7 @@ main (argc, argv, env)
   code = setjmp (top_level);
   if (code)
     exit (2);
-#if defined(__APPLE__)
+#if defined(__APPLE__) && TARGET_OS_OSX
   if (!COMPAT_MODE("bin/sh", "Unix2003")) {
 #if defined(STRICT_POSIX)
     execv("/bin/bash", argv);
@@ -508,7 +515,7 @@ main (argc, argv, env)
     if (-1 == setuid(euid))
       internal_error( _("setuid(%u) failed: %s"), euid, strerror(errno));
     if (-1 == setreuid(ruid, euid))
-      internal_error( _("setreuid(%u,%u) failed: %s"), ruid, euid, strerror(errno));   
+      internal_error( _("setreuid(%u,%u) failed: %s"), ruid, euid, strerror(errno));
   }
   int rootless = is_rootless_restricted_environment();
   if (-1 == rootless)
@@ -1611,7 +1618,7 @@ unset_bash_input (check_zero)
     }
 #endif /* !BUFFERED_INPUT */
 }
-      
+
 
 #if !defined (PROGRAM)
 #  define PROGRAM "bash"

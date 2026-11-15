@@ -231,6 +231,8 @@ extern void init_job_stats __P((void));
 
 #if defined (JOB_CONTROL)
 extern int job_control;
+#else
+extern int cleanup_dead_jobs __P((void));
 #endif
 
 #endif /* _JOBS_H_ */

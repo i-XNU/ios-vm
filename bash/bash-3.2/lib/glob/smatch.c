@@ -31,6 +31,9 @@
 #include "xmalloc.h"
 
 #include <xlocale.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 /* First, compile `sm_loop.c' for single-byte characters. */
 #define CHAR	unsigned char
 #define U_CHAR	unsigned char
@@ -44,7 +47,7 @@
 #define STREQ(a, b) ((a)[0] == (b)[0] && strcmp(a, b) == 0)
 #define STREQN(a, b, n) ((a)[0] == (b)[0] && strncmp(a, b, n) == 0)
 
-#ifdef __APPLE__
+#if defined (__APPLE__) && TARGET_OS_OSX
 void __collate_lookup(char *, int *, int *, int *);
 void __collate_lookup_l(wchar_t *, int *, int *, int *, locale_t);
 #endif /* __APPLE__ */
@@ -81,7 +84,7 @@ static int rangecmp (c1, c2)
 #  define rangecmp(c1, c2)	((int)(c1) - (int)(c2))
 #endif /* !HAVE_STRCOLL */
 
-#ifdef __APPLE__
+#if defined (__APPLE__) && TARGET_OS_OSX
 static int
 collequiv (c1, c2)
 	 int c1, c2;
@@ -311,7 +314,7 @@ static int
 collequiv_wc (c, equiv)
      wint_t c, equiv;
 {
-#ifdef __APPLE__
+#if defined (__APPLE__) && TARGET_OS_OSX
   int len1, len2, prim1, prim2, sec1, sec2;
   static wchar_t wcs1[2] = {L' ', L'\0'};
   static wchar_t wcs2[2] = {L' ', L'\0'};

@@ -289,7 +289,7 @@ static WORD_LIST *expand_word_internal __P((WORD_DESC *, int, int, int *, int *)
 
 static WORD_LIST *word_list_split __P((WORD_LIST *));
 
-static void exp_jump_to_top_level __P((int));
+static void exp_jump_to_top_level __P((int)) __attribute__((__noreturn__));
 
 static WORD_LIST *separate_out_assignments __P((WORD_LIST *));
 static WORD_LIST *glob_expand_word_list __P((WORD_LIST *, int));
@@ -7890,7 +7890,7 @@ glob_expand_word_list (tlist, eflags)
 
 	  if (glob_list)
 	    {
-	      output_list = (WORD_LIST *)list_append (glob_list, output_list);
+	      output_list = (WORD_LIST *)list_append ((GENERIC_LIST *)glob_list, (GENERIC_LIST *)output_list);
 	      PREPEND_LIST (tlist, disposables);
 	    }
 	  else if (fail_glob_expansion != 0)
@@ -8140,7 +8140,7 @@ shell_expand_word_list (tlist, eflags)
 	}
 
       expanded = REVERSE_LIST (temp_list, WORD_LIST *);
-      new_list = (WORD_LIST *)list_append (expanded, new_list);
+      new_list = (WORD_LIST *)list_append ((GENERIC_LIST *)expanded, (GENERIC_LIST *)new_list);
     }
 
   if (orig_list)  

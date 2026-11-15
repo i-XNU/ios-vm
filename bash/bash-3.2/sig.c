@@ -35,9 +35,7 @@
 #include "bashintl.h"
 
 #include "shell.h"
-#if defined (JOB_CONTROL)
 #include "jobs.h"
-#endif /* JOB_CONTROL */
 #include "siglist.h"
 #include "sig.h"
 #include "trap.h"
