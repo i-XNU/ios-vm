@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>org.qemu.ios11-bash</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>--noprofile</string>
+        <string>--norc</string>
+        <string>-i</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>POSIXSpawnType</key>
+    <string>Interactive</string>
+
+    <key>StandardInPath</key>
+    <string>/dev/console</string>
+
+    <key>StandardOutPath</key>
+    <string>/dev/console</string>
+
+    <key>StandardErrorPath</key>
+    <string>/dev/console</string>
+
+    <key>WorkingDirectory</key>
+    <string>/</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>/</string>
+        <key>PATH</key>
+        <string>/bin:/sbin:/usr/bin:/usr/sbin</string>
+        <key>PS1</key>
+        <string>ios11-bash# </string>
+        <key>TERM</key>
+        <string>dumb</string>
+    </dict>
+</dict>
+</plist>
