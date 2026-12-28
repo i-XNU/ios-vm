@@ -1,6 +1,6 @@
 Boot iOS under iPhone virtualization.
 
-We boot into a modified Apple iOS restore environment that has an root shell running Apple OSS Bash.
+We boot into a modified Apple iOS restore environment that launches a shell running Apple OSS Bash.
 
 The iPhones depicted in the table below are supported. Other versions work, but we only provide fully tested support for these versions.
 
